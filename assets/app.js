@@ -391,6 +391,10 @@ function localDo(action,payload,okMsg){
   }else if(action==="saveCehs"){
     CEHS=(payload.cehs||[]).slice();
   }else if(action==="saveCodes"){
+    var rn=payload.renames||{};
+    S.requests.forEach(function(r){if(rn[r.code])r.code=rn[r.code];});
+    S.contracts.forEach(function(c){if(rn[c.code])c.code=rn[c.code];});
+    S.budget.forEach(function(b){if(rn[b.code])b.code=rn[b.code];});
     BUDGET_CODES=normCodes(payload.codes||[]);
   }else if(action==="deleteContract"){
     S.requests.forEach(function(x){if(x.contractId===payload.contractId)x.contractId="";});
@@ -1604,7 +1608,7 @@ function editCodes(){
       '<button class="btn" type="button" id="codeAdd">+ Моддаи нав · новая статья</button>'+
       '<p class="hint">Код — только цифры, например 1030 или 5000. «Гурӯҳ» делает статью подстатьёй: '+
       "её план и иҷроиш войдут в итог группы. ● — статья уже в заявке, контракте или плане, "+
-      "её можно переименовать, но не удалить.</p>",
+      "её можно переименовать и сменить ей код (заявки, контракты и план перейдут на новый код), но не удалить.</p>",
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       var box=root.querySelector("#codeBox");
@@ -1662,8 +1666,16 @@ function editCodes(){
         if(!seen[p]){toast("Гурӯҳ ёфт нашуд · нет группы "+p,true);return false;}
         if(seen[p].parent){toast("Танҳо як сатҳ · группа "+p+" сама входит в группу",true);return false;}
       }
-      // удалённые статьи, которые уже в работе
-      var gone=BUDGET_CODES.filter(function(c){return !seen[c.code]&&codeInUse(c.code);});
+      /* Смена кода — не удаление: старый код переносится на новый во всех
+         заявках, контрактах и плане. Удалённой считаем только статью,
+         которой больше нет ни под старым, ни под новым кодом. */
+      var renames={};
+      rows.forEach(function(x){if(x.orig&&x.code&&x.orig!==x.code&&seen[x.code])renames[x.orig]=x.code;});
+      for(var ro in renames)if(seen[ro]){
+        toast("Рамзи "+ro+" банд аст · код "+ro+" занят другой статьёй",true);
+        return false;
+      }
+      var gone=BUDGET_CODES.filter(function(c){return !seen[c.code]&&!renames[c.code]&&codeInUse(c.code);});
       if(gone.length){
         toast("Рамзи "+gone[0].code+" истифода мешавад · статья в работе, удалить нельзя",true);
         return false;
@@ -1680,7 +1692,7 @@ function editCodes(){
       });
       send("saveCodes",{codes:ordered.map(function(x){
         return {code:x.code,name:x.name,ru:x.ru,parent:x.parent};
-      })},"Моддаҳо сабт шуданд · статьи сохранены");
+      }),renames:renames},"Моддаҳо сабт шуданд · статьи сохранены");
     }
   });
 }

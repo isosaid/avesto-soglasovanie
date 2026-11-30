@@ -381,7 +381,9 @@ function describeAction(action, p) {
       case 'saveCehs':
         return {object: 'Сехҳо · цеха', details: 'сехҳо: ' + ((p.cehs || []).length)};
       case 'saveCodes':
-        return {object: 'Моддаҳои буҷет · статьи бюджета', details: 'моддаҳо: ' + ((p.codes || []).length)};
+        var rnl = Object.keys(p.renames || {}).map(function (k) { return k + '→' + p.renames[k]; });
+        return {object: 'Моддаҳои буҷет · статьи бюджета',
+                details: 'моддаҳо: ' + ((p.codes || []).length) + (rnl.length ? ' · рамз иваз шуд: ' + rnl.join(', ') : '')};
       case 'saveProtocol':
         x = p.protocol || {};
         return {object: 'Протокол № ' + (x.number || ''), details: x.id ? 'таҳрир · правка' : 'нав · новый'};
@@ -453,11 +455,33 @@ function saveCodes(p) {
     var sum = 0; for (var m = 1; m <= 12; m++) sum += Number(b['m' + m]) || 0;
     if (sum) used[b.code] = used[b.code] || 'нақшаи ' + b.year;
   });
+  // смена кода: старый → новый; новый должен быть в списке, старый — нет
+  var renames = {};
+  var rn = p.renames || {};
+  Object.keys(rn).forEach(function (from) {
+    var to = String(rn[from] || '').replace(/\s+/g, '');
+    from = String(from).replace(/\s+/g, '');
+    if (!from || !to || from === to) return;
+    if (!seen[to]) throw new Error('Рамзи нав ' + to + ' дар рӯйхат нест');
+    if (seen[from]) throw new Error('Рамзи ' + from + ' банд аст · код ' + from + ' занят другой статьёй');
+    renames[from] = to;
+  });
+
   var old = readAll('codes');
   old.forEach(function (c) {
-    if (!seen[c.code] && used[c.code])
+    if (!seen[c.code] && !renames[c.code] && used[c.code])
       throw new Error('Рамзи ' + c.code + ' истифода мешавад (' + used[c.code] + ') · статья в работе, удалить нельзя');
   });
+
+  // переносим код во всех заявках, контрактах и строках плана
+  if (Object.keys(renames).length) {
+    ['requests', 'contracts', 'budget'].forEach(function (k) {
+      readAll(k).forEach(function (row) {
+        var to = renames[String(row.code || '')];
+        if (to) { row.code = to; upsert(k, row); }
+      });
+    });
+  }
 
   var sh = sheet('codes');
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, COLS.codes.length).clearContent();
