@@ -389,6 +389,10 @@ function localDo(action,payload,okMsg){
     S.requests=S.requests.filter(function(x){return x.id!==payload.requestId;});
     if(S.selReq===payload.requestId)S.selReq=null;
   }else if(action==="saveCehs"){
+    var rc=payload.renames||{};
+    S.requests.forEach(function(r){if(rc[r.ceh])r.ceh=rc[r.ceh];});
+    S.contracts.forEach(function(c){if(rc[c.ceh])c.ceh=rc[c.ceh];});
+    S.budget.forEach(function(b){if(rc[b.ceh])b.ceh=rc[b.ceh];});
     CEHS=(payload.cehs||[]).slice();
   }else if(action==="saveCodes"){
     var rn=payload.renames||{};
@@ -553,6 +557,7 @@ function errorNotice(){
 
 /* ═══ общий фильтр: организация и цех — действует на всех вкладках ═══ */
 function filterBar(){
+  if(S.ceh!=="all"&&CEHS.indexOf(S.ceh)<0){S.ceh="all";lsSet("avesto.ceh","all");}
   var nReq=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r);}).length;
   var nCon=S.contracts.filter(conInScope).length;
   return '<div class="fbar">'+
@@ -1711,7 +1716,7 @@ function editCehs(){
     return '<table class="grid codegrid"><thead><tr><th>Сех · цех (подразделение)</th><th></th></tr></thead><tbody>'+
       rows.map(function(x,i){
         var used=x.orig?cehInUse(x.orig):"";
-        return '<tr data-i="'+i+'"><td><input class="hn" value="'+esc(x.name)+'"'+(used?" readonly":"")+'></td>'+
+        return '<tr data-i="'+i+'"><td><input class="hn" value="'+esc(x.name)+'"></td>'+
           '<td class="r">'+(used?'<span class="hint" title="Цех в работе: '+esc(used)+'">●</span>'
             :'<button class="x" type="button" data-del="'+i+'">×</button>')+"</td></tr>";
       }).join("")+"</tbody></table>";
@@ -1724,8 +1729,8 @@ function editCehs(){
     title:"Сехҳо · цеха (подразделения)",
     body:'<div class="codebox" id="cehBox">'+table()+"</div>"+
       '<button class="btn" type="button" id="cehAdd">+ Сехи нав · новый цех</button>'+
-      '<p class="hint">● — цех уже стоит в заявке, контракте или плане: его нельзя удалить или переименовать, '+
-      "иначе суммы потеряют привязку.</p>",
+      '<p class="hint">Название можно исправить у любого цеха: заявки, контракты и план перейдут на новое. '+
+      "● — цех уже в работе, его нельзя удалить.</p>",
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       var box=root.querySelector("#cehBox");
@@ -1750,7 +1755,14 @@ function editCehs(){
         if(seen[n.toLowerCase()]){toast("Сех такрор шуд · цех повторяется: "+n,true);return false;}
         seen[n.toLowerCase()]=1; list.push(n);
       }
-      send("saveCehs",{cehs:list},"Сехҳо сабт шуданд · цеха сохранены");
+      var renames={};
+      rows.forEach(function(x){if(x.orig&&x.name&&x.orig!==x.name)renames[x.orig]=x.name;});
+      var gone=CEHS.filter(function(n){return list.indexOf(n)<0&&!renames[n]&&cehInUse(n);});
+      if(gone.length){toast("Сехи «"+gone[0]+"» истифода мешавад · цех в работе, удалить нельзя",true);return false;}
+      // выбранный в фильтре цех переходит на новое название
+      if(renames[S.ceh]){S.ceh=renames[S.ceh];lsSet("avesto.ceh",S.ceh);}
+      CEHS=list.slice();   // сразу, чтобы фильтр не сбросился, пока сервер отвечает
+      send("saveCehs",{cehs:list,renames:renames},"Сехҳо сабт шуданд · цеха сохранены");
     }
   });
 }

@@ -379,7 +379,9 @@ function describeAction(action, p) {
         c = readAll('contracts').filter(function (k) { return String(k.id) === String(x.contractId); })[0] || {};
         return {object: 'Шартнома № ' + (c.no || ''), details: (x.amount || '') + ' · ' + (x.date || '')};
       case 'saveCehs':
-        return {object: 'Сехҳо · цеха', details: 'сехҳо: ' + ((p.cehs || []).length)};
+        var rcl = Object.keys(p.renames || {}).map(function (k) { return k + ' → ' + p.renames[k]; });
+        return {object: 'Сехҳо · цеха',
+                details: 'сехҳо: ' + ((p.cehs || []).length) + (rcl.length ? ' · ном иваз шуд: ' + rcl.join(', ') : '')};
       case 'saveCodes':
         var rnl = Object.keys(p.renames || {}).map(function (k) { return k + '→' + p.renames[k]; });
         return {object: 'Моддаҳои буҷет · статьи бюджета',
@@ -507,10 +509,27 @@ function saveCehs(p) {
   readAll('requests').forEach(function (r) { if (r.ceh) used[r.ceh] = 'дархост № ' + r.number; });
   readAll('contracts').forEach(function (c) { if (c.ceh) used[c.ceh] = used[c.ceh] || 'шартнома № ' + c.no; });
   readAll('budget').forEach(function (b) { if (b.ceh) used[b.ceh] = used[b.ceh] || 'нақшаи ' + b.year; });
+  // переименование: старое название → новое, во всех заявках, контрактах и плане
+  var renames = {};
+  var rn = p.renames || {};
+  Object.keys(rn).forEach(function (from) {
+    var to = String(rn[from] || '').trim();
+    if (!from || !to || from === to) return;
+    if (!seen[to.toLowerCase()]) throw new Error('Сехи нав «' + to + '» дар рӯйхат нест');
+    renames[from] = to;
+  });
   readAll('cehs').forEach(function (c) {
-    if (!seen[String(c.name).toLowerCase()] && used[c.name])
+    if (!seen[String(c.name).toLowerCase()] && !renames[c.name] && used[c.name])
       throw new Error('Сехи «' + c.name + '» истифода мешавад (' + used[c.name] + ') · цех в работе, удалить нельзя');
   });
+  if (Object.keys(renames).length) {
+    ['requests', 'contracts', 'budget'].forEach(function (k) {
+      readAll(k).forEach(function (row) {
+        var to = renames[String(row.ceh || '')];
+        if (to) { row.ceh = to; upsert(k, row); }
+      });
+    });
+  }
   var sh = sheet('cehs');
   if (sh.getLastRow() > 1) sh.getRange(2, 1, sh.getLastRow() - 1, COLS.cehs.length).clearContent();
   if (list.length) sh.getRange(2, 1, list.length, 2).setValues(list.map(function (n, i) { return [n, i + 1]; }));
