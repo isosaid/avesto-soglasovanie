@@ -1599,15 +1599,16 @@ function editCodes(){
     return hit.length===1?hit[0].code:"?"+t;
   }
   function table(){
-    return '<table class="grid codegrid"><thead><tr><th>Рамз</th><th>Номгӯй (тоҷикӣ)</th>'+
+    return '<table class="grid codegrid codes"><thead><tr><th>Рамз</th><th>Номгӯй (тоҷикӣ)</th>'+
       "<th>Название (рус.)</th><th>Гурӯҳ · входит в</th><th></th></tr></thead><tbody>"+
       rows.map(function(x,i){
         var used=x.orig?codeInUse(x.orig):"";
-        return '<tr data-i="'+i+'"><td><input class="cc" inputmode="numeric" value="'+esc(x.code)+'"></td>'+
+        return '<tr data-i="'+i+'"'+(x.parent?' class="lvl2"':' class="grp"')+'><td><input class="cc" inputmode="numeric" value="'+esc(x.code)+'"></td>'+
           '<td><input class="cn" value="'+esc(x.name)+'"></td>'+
           '<td><input class="cr" value="'+esc(x.ru)+'"></td>'+
           '<td><input class="cp" list="codeGroups" placeholder="— асосӣ · верхний уровень —" value="'+esc(groupText(x.parent))+'"></td>'+
-          '<td class="r">'+(used
+          '<td class="r nowrap"><button class="addsub" type="button" data-sub="'+i+'"'+(x.parent?" hidden":"")+
+            ' title="Зермоддаи нав дар ин гурӯҳ · подстатья в эту группу">+</button>'+(used
             ?'<span class="hint" title="Статья в работе: '+esc(used)+'">●</span>'
             :'<button class="x" type="button" data-del="'+i+'" title="Нест кардан">×</button>')+"</td></tr>";
       }).join("")+'</tbody></table><datalist id="codeGroups">'+groupList()+"</datalist>";
@@ -1627,8 +1628,11 @@ function editCodes(){
     title:"Моддаҳои буҷет · статьи бюджета",
     wide:true,
     body:'<div class="codebox" id="codeBox">'+table()+"</div>"+
-      '<button class="btn" type="button" id="codeAdd">+ Моддаи нав · новая статья</button>'+
-      '<p class="hint">Код — только цифры, например 1030 или 5000. «Гурӯҳ» делает статью подстатьёй: '+
+      '<div class="codeadd"><button class="btn" type="button" id="grpAdd">+ Гурӯҳи нав · новая группа</button>'+
+      '<button class="btn" type="button" id="codeAdd">+ Моддаи нав · новая статья</button></div>'+
+      '<p class="hint">Группа — строка с пустым полем «Гурӯҳ» (выделена жирным); переименовать группу — исправить её название, '+
+      'перенести статью в другую группу — ввести код группы в поле «Гурӯҳ». «+» в строке группы добавляет в неё подстатью. '+
+      'Код — только цифры, например 1030 или 5000. «Гурӯҳ» делает статью подстатьёй: '+
       "её план и иҷроиш войдут в итог группы. ● — статья уже в заявке, контракте или плане, "+
       "её можно переименовать и сменить ей код (заявки, контракты и план перейдут на новый код), но не удалить.</p>",
     okText:"Нигоҳ доштан",
@@ -1640,10 +1644,14 @@ function editCodes(){
         for(var i=0;i<trs.length;i++){
           var x=rows[Number(trs[i].dataset.i)],inp=trs[i].querySelector(".cp");
           if(x.parent&&x.parent.charAt(0)!=="?")inp.value=groupText(x.parent);
+          trs[i].className=x.parent?"lvl2":"grp";
+          var sb=trs[i].querySelector(".addsub");if(sb)sb.hidden=!!x.parent;
         }
         var dl=box.querySelector("#codeGroups");if(dl)dl.innerHTML=groupList();
       }
       function wire(){
+        var sbs=box.querySelectorAll("[data-sub]");
+        for(var q=0;q<sbs.length;q++)(function(b){b.onclick=function(){addSub(Number(b.dataset.sub));};})(sbs[q]);
         var ds=box.querySelectorAll("[data-del]");
         for(var i=0;i<ds.length;i++)(function(b){
           b.onclick=function(){collect(root);rows.splice(Number(b.dataset.del),1);redraw();};
@@ -1662,6 +1670,29 @@ function editCodes(){
         }
         var ps=box.querySelectorAll(".cp,.cn");
         for(var j=0;j<ps.length;j++)ps[j].onchange=function(){collect(root);refreshGroups();};
+      }
+      function used(){var u={};rows.forEach(function(y){if(y.code)u[y.code]=1;});return u;}
+      function focusRow(idx,sel){
+        var tr=box.querySelector('tr[data-i="'+idx+'"]');
+        if(tr){tr.scrollIntoView({block:"nearest"});tr.querySelector(sel).focus();}
+      }
+      // новая группа: следующая свободная тысяча (7000, 8000…)
+      root.querySelector("#grpAdd").onclick=function(){
+        collect(root);
+        var u=used(),max=0;
+        rows.forEach(function(y){if(!y.parent&&/^\d+$/.test(y.code))max=Math.max(max,Number(y.code));});
+        var c=(Math.floor(max/1000)+1)*1000;while(u[String(c)])c+=1000;
+        rows.push({code:String(c),name:"",ru:"",parent:"",orig:""});
+        redraw();focusRow(rows.length-1,".cn");
+      };
+      // подстатья: сразу после последней подстатьи группы, код группа+10, +20…
+      function addSub(gi){
+        collect(root);
+        var g=rows[gi];if(!g||!g.code){toast("Сначала укажите код группы",true);return;}
+        var u=used(),c=Number(g.code)+10;while(u[String(c)])c+=10;
+        var at=gi;rows.forEach(function(y,k){if(y.parent===g.code&&k>at)at=k;});
+        rows.splice(at+1,0,{code:String(c),name:"",ru:"",parent:g.code,orig:""});
+        redraw();focusRow(at+1,".cn");
       }
       root.querySelector("#codeAdd").onclick=function(){
         collect(root);

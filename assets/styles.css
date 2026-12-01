@@ -397,10 +397,22 @@ table.docgrid .x:hover{opacity:1}
 table.loggrid{width:100%;margin-top:14px;font-size:13px}
 table.loggrid td.mono{white-space:nowrap}
 .codebox{overflow-x:auto;max-height:55vh;margin-bottom:10px}
-table.codegrid{width:100%;font-size:13px}
-table.codegrid input,table.codegrid select{width:100%;padding:5px 7px;font-size:13px}
-table.codegrid td:first-child{width:90px}
-table.codegrid td:first-child input{font-family:var(--mono)}
+table.codegrid{width:100%;min-width:0;font-size:13px}
+table.codes{table-layout:fixed}
+table.codegrid td,table.codegrid th{padding:6px 5px}
+table.codes th:nth-child(1){width:84px}
+table.codes th:nth-child(4){width:32%}
+table.codes th:nth-child(5){width:58px}
+table.codegrid input,table.codegrid select{width:100%;min-width:0;padding:5px 7px;font-size:13px}
+table.codegrid tr.grp input{font-weight:700}
+table.codegrid tr.lvl2 .cn{border-left:3px solid var(--rule-strong)}
+table.codegrid .nowrap{white-space:nowrap}
+table.codegrid .addsub{border:1px solid var(--rule-strong);background:none;color:var(--ink);border-radius:4px;
+  width:22px;height:22px;line-height:18px;padding:0;cursor:pointer;margin-right:4px;font-weight:700}
+.codeadd{display:flex;gap:8px;flex-wrap:wrap}
+.codeadd .btn{flex:1 1 220px}
+@media (max-width:640px){table.codes{min-width:600px}}
+table.codes td:first-child input{font-family:var(--mono)}
 table.codegrid .x{border:0;background:none;color:var(--no);font-size:17px;cursor:pointer;padding:0 4px}
 table.bgrid td.mono,.bedit td.mono{white-space:nowrap}
 .pwrap{position:relative}
