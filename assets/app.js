@@ -1574,12 +1574,29 @@ function editCodes(){
     return {code:c.code,name:c.name,ru:c.ru||"",parent:c.parent||"",orig:c.code};
   });
 
-  function groupOpts(cur,self){
-    return '<option value="">— асосӣ · верхний уровень —</option>'+
-      rows.filter(function(x){return !x.parent&&x.code&&x.code!==self;}).map(function(x){
-        return '<option value="'+esc(x.code)+'"'+(x.code===cur?" selected":"")+">"+
-          esc(codeLabel(x.code))+" "+esc(x.name)+"</option>";
-      }).join("");
+  /* Группу можно и выбрать из подсказки, и ввести руками: код (1000, 1 000)
+     или начало названия (Сохт…). Пустое поле — верхний уровень. */
+  function groupText(code){
+    if(!code)return "";
+    var g=rows.filter(function(x){return x.code===code;})[0];
+    return code+(g&&g.name?" "+g.name:"");
+  }
+  function groupList(){
+    return rows.filter(function(x){return !x.parent&&x.code;}).map(function(x){
+      return '<option value="'+esc(x.code+" "+x.name)+'"></option>';
+    }).join("");
+  }
+  function parseGroup(t){
+    t=String(t||"").trim();
+    if(!t||/^[—-]/.test(t))return "";
+    var m=t.replace(/(\d)\s+(?=\d)/g,"$1").match(/^(\d+)/);
+    if(m)return m[1];
+    var norm=function(v){return String(v||"").toLowerCase().replace(/[:\s]+$/,"");};
+    var low=norm(t);
+    var tops=rows.filter(function(x){return x.code&&!x.parent;});
+    var hit=tops.filter(function(x){return norm(x.name)===low||norm(x.ru)===low;});
+    if(!hit.length)hit=tops.filter(function(x){return norm(x.name).indexOf(low)===0||norm(x.ru).indexOf(low)===0;});
+    return hit.length===1?hit[0].code:"?"+t;
   }
   function table(){
     return '<table class="grid codegrid"><thead><tr><th>Рамз</th><th>Номгӯй (тоҷикӣ)</th>'+
@@ -1589,11 +1606,11 @@ function editCodes(){
         return '<tr data-i="'+i+'"><td><input class="cc" inputmode="numeric" value="'+esc(x.code)+'"></td>'+
           '<td><input class="cn" value="'+esc(x.name)+'"></td>'+
           '<td><input class="cr" value="'+esc(x.ru)+'"></td>'+
-          '<td><select class="cp">'+groupOpts(x.parent,x.code)+"</select></td>"+
+          '<td><input class="cp" list="codeGroups" placeholder="— асосӣ · верхний уровень —" value="'+esc(groupText(x.parent))+'"></td>'+
           '<td class="r">'+(used
             ?'<span class="hint" title="Статья в работе: '+esc(used)+'">●</span>'
             :'<button class="x" type="button" data-del="'+i+'" title="Нест кардан">×</button>')+"</td></tr>";
-      }).join("")+"</tbody></table>";
+      }).join("")+'</tbody></table><datalist id="codeGroups">'+groupList()+"</datalist>";
   }
   function collect(root){
     var trs=root.querySelectorAll(".codegrid tr[data-i]");
@@ -1602,7 +1619,7 @@ function editCodes(){
       x.code=trs[i].querySelector(".cc").value.replace(/\s+/g,"");
       x.name=trs[i].querySelector(".cn").value.trim();
       x.ru=trs[i].querySelector(".cr").value.trim();
-      x.parent=trs[i].querySelector(".cp").value;
+      x.parent=parseGroup(trs[i].querySelector(".cp").value);
     }
   }
 
@@ -1621,9 +1638,10 @@ function editCodes(){
       function refreshGroups(){
         var trs=box.querySelectorAll("tr[data-i]");
         for(var i=0;i<trs.length;i++){
-          var x=rows[Number(trs[i].dataset.i)];
-          trs[i].querySelector(".cp").innerHTML=groupOpts(x.parent,x.code);
+          var x=rows[Number(trs[i].dataset.i)],inp=trs[i].querySelector(".cp");
+          if(x.parent&&x.parent.charAt(0)!=="?")inp.value=groupText(x.parent);
         }
+        var dl=box.querySelector("#codeGroups");if(dl)dl.innerHTML=groupList();
       }
       function wire(){
         var ds=box.querySelectorAll("[data-del]");
@@ -1642,7 +1660,7 @@ function editCodes(){
             refreshGroups();
           };
         }
-        var ps=box.querySelectorAll(".cp");
+        var ps=box.querySelectorAll(".cp,.cn");
         for(var j=0;j<ps.length;j++)ps[j].onchange=function(){collect(root);refreshGroups();};
       }
       root.querySelector("#codeAdd").onclick=function(){
@@ -1668,6 +1686,8 @@ function editCodes(){
       for(i=0;i<list.length;i++){
         var p=list[i].parent;
         if(!p)continue;
+        if(p.charAt(0)==="?"){toast("Гурӯҳ ёфт нашуд · нет группы «"+p.slice(1)+"» — введите код (1000) или выберите из списка",true);return false;}
+        if(p===list[i].code){toast("Модда наметавонад гурӯҳи худ бошад · "+p,true);return false;}
         if(!seen[p]){toast("Гурӯҳ ёфт нашуд · нет группы "+p,true);return false;}
         if(seen[p].parent){toast("Танҳо як сатҳ · группа "+p+" сама входит в группу",true);return false;}
       }
