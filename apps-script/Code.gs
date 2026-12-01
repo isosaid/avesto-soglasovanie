@@ -465,7 +465,6 @@ function saveCodes(p) {
     from = String(from).replace(/\s+/g, '');
     if (!from || !to || from === to) return;
     if (!seen[to]) throw new Error('Рамзи нав ' + to + ' дар рӯйхат нест');
-    if (seen[from]) throw new Error('Рамзи ' + from + ' банд аст · код ' + from + ' занят другой статьёй');
     renames[from] = to;
   });
 

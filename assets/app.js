@@ -1676,10 +1676,8 @@ function editCodes(){
          которой больше нет ни под старым, ни под новым кодом. */
       var renames={};
       rows.forEach(function(x){if(x.orig&&x.code&&x.orig!==x.code&&seen[x.code])renames[x.orig]=x.code;});
-      for(var ro in renames)if(seen[ro]){
-        toast("Рамзи "+ro+" банд аст · код "+ro+" занят другой статьёй",true);
-        return false;
-      }
+      /* Цепочки разрешены: 2000→4000 и одновременно 1000→2000. Каждая ссылка
+         переносится один раз — по своему старому коду. */
       var gone=BUDGET_CODES.filter(function(c){return !seen[c.code]&&!renames[c.code]&&codeInUse(c.code);});
       if(gone.length){
         toast("Рамзи "+gone[0].code+" истифода мешавад · статья в работе, удалить нельзя",true);
