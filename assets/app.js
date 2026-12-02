@@ -569,6 +569,18 @@ function dayOf(s){
   return "";
 }
 function dActive(){ return !!(S.dFrom||S.dTo); }
+/* Сортировка по дате. Строкой сравнивать нельзя: «10.06.2026» > «02.09.2026».
+   Без даты — в конец списка. */
+function byDate(a,b){
+  var x=dayOf(a&&a.date),y=dayOf(b&&b.date);
+  if(x===y)return 0; if(!x)return 1; if(!y)return -1;
+  return x<y?-1:1;
+}
+function byDateDesc(a,b){
+  var x=dayOf(a&&a.date),y=dayOf(b&&b.date);
+  if(x===y)return 0; if(!x)return 1; if(!y)return -1;
+  return x<y?1:-1;
+}
 function inDates(s){
   if(!dActive())return true;
   var d=dayOf(s); if(!d)return false;
@@ -623,7 +635,7 @@ function conInScope(c){
 }
 
 function renderRequests(){
-  var list=S.requests.slice().sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
+  var list=S.requests.slice().sort(byDateDesc);
   var shown=list.filter(function(r){
     if(S.filter!=="all"&&derivedStatus(r)!==S.filter)return false;
     if(S.comp!=="all"&&!sameCompany(r.company,S.comp))return false;
@@ -951,7 +963,7 @@ function codeContracts(code){
 function codeRequests(code){
   return S.requests.filter(function(r){
     return effCode(r)===String(code)&&inScope(r.company)&&inCeh(r)&&inDates(r.date);
-  }).sort(function(a,b){return String(a.date||"").localeCompare(String(b.date||""));});
+  }).sort(byDate);
 }
 
 /* Заявки, оставшиеся без статьи: финансовый отдел проставляет их здесь —
@@ -1192,7 +1204,7 @@ function trancheLabel(c,n){
  * и в карточке протокола видно, что по нему пошло в работу. */
 function protoList(){
   return (S.protocols||[]).filter(function(x){return inScope(x.company)&&inDates(x.date);})
-    .sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
+    .sort(byDateDesc);
 }
 function findProto(id){
   var l=S.protocols||[];
@@ -1387,7 +1399,7 @@ function delDoc(id){
  * чего не хватает: SWIFT после оплаты, ГТД после растаможки и т.д. */
 function renderDocs(){
   var reqs=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r)&&inDates(r.date);})
-    .sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
+    .sort(byDateDesc);
   var kinds=DOC_KINDS;
   var h='<section class="panel"><div class="bhead"><div>'+
     "<h2>Ҳуҷҷатҳои тасдиқкунанда</h2>"+
@@ -1967,7 +1979,7 @@ function editBudget(){
 }
 
 function renderContracts(){
-  var all=S.contracts.slice().sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
+  var all=S.contracts.slice().sort(byDateDesc);
   var list=all.filter(conMatches);
   var curs=[];
   all.forEach(function(c){var k=c.currency||"—";if(curs.indexOf(k)<0)curs.push(k);});
@@ -3003,7 +3015,10 @@ function readSheet(rows,hdr,sheetName){
       alloc2Rate:at(cZ2AllR)||rp, alloc2Amount:at(cZ2AllV), alloc2Tjs:at(cZ2AllS),
       allocTotal:at(colAllocTotal),
       plan:planPairs.slice(0,3).map(function(pp){
-        return {cond:cellText(row[pp[0]])||excelDate(row[pp[0]]), amount:cellNum(row[pp[1]])};
+        /* дата транша в выгрузке — настоящая дата Excel (число дней) */
+        var cv=row[pp[0]];
+        var cond=(typeof cv==="number"&&cv>20000&&cv<80000)||cv instanceof Date?excelDate(cv):(cellText(cv)||excelDate(cv));
+        return {cond:cond, amount:cellNum(row[pp[1]])};
       })
     });
     var c=contracts[contracts.length-1], n=0;
@@ -3106,8 +3121,10 @@ function applyImport(p,mode){
 var XCOL = 43; // A..AO — шапка финотдела, AP..AQ — цех и статья бюджета
 function exportRegistry(){
   if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
+  /* по дате контракта, от ранних к поздним; при равной дате — по номеру строки */
   var list=S.contracts.filter(conInScope).sort(function(a,b){
-    return (parseInt(String(a.id).replace(/\D/g,""),10)||0)-(parseInt(String(b.id).replace(/\D/g,""),10)||0);
+    return byDate(a,b)||
+      ((parseInt(String(a.id).replace(/\D/g,""),10)||0)-(parseInt(String(b.id).replace(/\D/g,""),10)||0));
   });
   var A=function(){var r=[];for(var i=0;i<XCOL;i++)r.push(null);return r;};
   var rows=[A(),A(),A(),A(),A(),A()];
@@ -3139,7 +3156,14 @@ function exportRegistry(){
     var planSum=plan.reduce(function(s,x){return s+n(x.amount);},0);
     /* даты пишем как «дд.мм.гггг»: ISO-строку Excel распознаёт как дату
        и сдвигает её на день по часовому поясу */
-    var dOut=function(s){ var t=dRu(s); return t==="—"?(s||""):t; };
+    /* дата: «2026-06-10», «10.06.2026» или ISO со временем → 10.06.2026;
+       строка с припиской («10.06.2026/01.09.2026») остаётся как есть.
+       new Date("10.06.2026") в браузере — 6 октября, поэтому разбираем сами. */
+    var dOut=function(s){
+      s=String(s==null?"":s).trim(); var d=dayOf(s);
+      if(!d)return s;
+      return /^(\d{4}-\d{2}-\d{2}([T ][\d:.]+Z?)?|\d{2}\.\d{2}\.\d{4})$/.test(s)?d.slice(8)+"."+d.slice(5,7)+"."+d.slice(0,4):s;
+    };
     /* условие транша: дата из графика (2026-06-17) → 17.06.2026, текст оставляем */
     var cOut=function(s){ s=String(s||""); return /^\d{4}-\d{2}-\d{2}/.test(s)?dRu(s):s; };
     /* копейки без «хвостов» плавающей точки: 606.87058999 → 606.87 */
@@ -3169,7 +3193,7 @@ function exportRegistry(){
       r[26+k*2]=v[0]; r[27+k*2]=m2(v[1]);
     });
     r[32]=m2(inv-planSum);
-    fold(c.payments||[],function(p){return dOut(p.date);},function(p){return n(p.amount);}).forEach(function(v,k){
+    fold((c.payments||[]).slice().sort(byDate),function(p){return dOut(p.date);},function(p){return n(p.amount);}).forEach(function(v,k){
       r[33+k*2]=v[0]; r[34+k*2]=m2(v[1]);
     });
     r[39]=m2(paid); r[40]=m2(inv-paid);
@@ -3222,11 +3246,25 @@ function exportRegistry(){
     wch.push({wch:Math.min(w,48)});
   }
   ws["!cols"]=wch;
-  /* суммы — с разрядами, курсы — четыре знака */
+  /* Даты — настоящими датами Excel (сортируются и фильтруются), формат дд.мм.гггг.
+     Число дней считаем от 30.12.1899 в UTC — без сдвига на часовой пояс. */
   var R=XLSX.utils.decode_range(ws["!ref"]);
+  var last=5+list.length;
+  [1,25,27,29,32,34,36].forEach(function(ci){
+    for(var ri=6;ri<=last;ri++){
+      var cell=ws[XLSX.utils.encode_cell({r:ri,c:ci})];
+      if(!cell||cell.t!=="s")continue;
+      var m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(String(cell.v).trim());
+      if(!m)continue;
+      cell.t="n"; cell.v=(Date.UTC(+m[3],+m[2]-1,+m[1])-Date.UTC(1899,11,30))/864e5; cell.z="dd.mm.yyyy";
+      delete cell.w;
+    }
+  });
+  if(list.length)ws["!autofilter"]={ref:"A6:"+XLSX.utils.encode_cell({r:last,c:R.e.c})};
+  /* суммы — с разрядами, курсы — четыре знака */
   for(var ri=6;ri<=R.e.r;ri++)for(var ci=8;ci<=39;ci++){
     var cell=ws[XLSX.utils.encode_cell({r:ri,c:ci})];
-    if(cell&&cell.t==="n")cell.z=(ci===9||ci===16||ci===19)?"0.0000":"#,##0.00";
+    if(cell&&cell.t==="n"&&cell.z!=="dd.mm.yyyy")cell.z=(ci===9||ci===16||ci===19)?"0.0000":"#,##0.00";
   }
   var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,"общ");
