@@ -3189,30 +3189,44 @@ function exportRegistry(){
     rows.push(r);
   });
   var rt=A();
-  rt[6]="Итого в сомонӣ:";
+  rt[6]="Итого оплачено в сомонӣ (ВСЕГО ОПЛАТА):";
   rt[39]=Math.round(list.reduce(function(s,c){return s+paidTjs(c);},0)*100)/100;
   rows.push(rt);
 
+  /* Пустая колонка I из шаблона финотдела не несёт данных — убираем её,
+     всё правее сдвигается на одну. Импорт ищет колонки по шапке, не по буквам. */
+  var X=function(c){return c>8?c-1:c;};
+  rows=rows.map(function(r){return r.slice(0,8).concat(r.slice(9));});
   var ws=XLSX.utils.aoa_to_sheet(rows);
-  ws["!merges"]=[
-    {s:{r:1,c:0},e:{r:1,c:25}},
-    {s:{r:3,c:11},e:{r:3,c:16}}, {s:{r:3,c:17},e:{r:3,c:24}},
-    {s:{r:3,c:26},e:{r:3,c:32}}, {s:{r:3,c:33},e:{r:3,c:38}},
-    {s:{r:4,c:11},e:{r:4,c:12}}, {s:{r:4,c:13},e:{r:4,c:14}}, {s:{r:4,c:15},e:{r:4,c:16}},
-    {s:{r:4,c:17},e:{r:4,c:19}}, {s:{r:4,c:20},e:{r:4,c:22}}, {s:{r:4,c:23},e:{r:4,c:24}},
-    {s:{r:4,c:26},e:{r:4,c:27}}, {s:{r:4,c:28},e:{r:4,c:29}}, {s:{r:4,c:30},e:{r:4,c:31}},
-    {s:{r:4,c:33},e:{r:4,c:34}}, {s:{r:4,c:35},e:{r:4,c:36}}, {s:{r:4,c:37},e:{r:4,c:38}}
+  var mg=[
+    [1,0,1,25],
+    [3,11,3,16],[3,17,3,24],[3,26,3,32],[3,33,3,38],
+    [4,11,4,12],[4,13,4,14],[4,15,4,16],[4,17,4,19],[4,20,4,22],[4,23,4,24],
+    [4,26,4,27],[4,28,4,29],[4,30,4,31],[4,33,4,34],[4,35,4,36],[4,37,4,38]
   ];
-  [0,1,2,3,4,5,6,7,9,10,25,32,39,40,41,42].forEach(function(c){
-    ws["!merges"].push({s:{r:3,c:c},e:{r:5,c:c}});
-  });
-  ws["!cols"]=[{wch:5},{wch:13},{wch:38},{wch:16},{wch:20},{wch:12},{wch:34},{wch:7},{wch:5},
-               {wch:14},{wch:9}].concat(new Array(30).fill({wch:13})).concat([{wch:28},{wch:30}]);
+  [0,1,2,3,4,5,6,7,9,10,25,32,39,40,41,42].forEach(function(c){mg.push([3,c,5,c]);});
+  ws["!merges"]=mg.map(function(m){return {s:{r:m[0],c:X(m[1])},e:{r:m[2],c:X(m[3])}};});
+  /* ширина колонки — по самому длинному значению, но не уже 6 и не шире 48 */
+  var vert={};[0,1,2,3,4,5,6,7,9,10,25,32,39,40,41,42].forEach(function(c){vert[X(c)]=1;});
+  var NC=rows[0].length,wch=[];
+  for(var cc=0;cc<NC;cc++){
+    var w=6;
+    rows.forEach(function(r,ri){
+      if(ri<3)return;
+      if(ri===3&&!vert[cc])return;              // групповые заголовки шире одной колонки
+      var v=r[cc]; if(v===null||v===undefined||v==="")return;
+      var t=typeof v==="number"?nf(v,2):String(v);
+      if(ri>=6&&typeof r[6]==="string"&&/^Итого/.test(r[6])&&cc<8)return;
+      w=Math.max(w,t.length+2);
+    });
+    wch.push({wch:Math.min(w,48)});
+  }
+  ws["!cols"]=wch;
   /* суммы — с разрядами, курсы — четыре знака */
   var R=XLSX.utils.decode_range(ws["!ref"]);
-  for(var ri=6;ri<=R.e.r;ri++)for(var ci=9;ci<=40;ci++){
+  for(var ri=6;ri<=R.e.r;ri++)for(var ci=8;ci<=39;ci++){
     var cell=ws[XLSX.utils.encode_cell({r:ri,c:ci})];
-    if(cell&&cell.t==="n")cell.z=(ci===10||ci===17||ci===20)?"0.0000":"#,##0.00";
+    if(cell&&cell.t==="n")cell.z=(ci===9||ci===16||ci===19)?"0.0000":"#,##0.00";
   }
   var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,"общ");
