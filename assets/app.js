@@ -3148,7 +3148,16 @@ function exportBudget(){
     for(var m=0;m<12;m++){tot.mp[m]+=r.mp[m];tot.mf[m]+=r.mf[m];}
   });
   var rnd=function(v){return Math.round(v*100)/100;};
-  var pc=function(f,p){return p>0?rnd(f/p*100):"";};
+  /* процент — долей, чтобы Excel показал «12,5 %» и мог считать */
+  var pc=function(f,p){return p>0?Math.round(f/p*10000)/10000:"";};
+  /* формат чисел: разряды и копейки; пустые клетки не трогаем */
+  var fmt=function(ws,fromRow,cols,z){
+    var R=XLSX.utils.decode_range(ws["!ref"]);
+    for(var r=fromRow;r<=R.e.r;r++)cols.forEach(function(c){
+      var cell=ws[XLSX.utils.encode_cell({r:r,c:c})];
+      if(cell&&cell.t==="n")cell.z=z;
+    });
+  };
   var title="Маълумот оиди рафти иҷрои буҷет дар соли "+S.bYear;
   var scope=(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+(S.ceh!=="all"?" · "+S.ceh:"");
 
@@ -3160,6 +3169,8 @@ function exportBudget(){
   });
   a.push(["","Ҳамагӣ","",rnd(tot.plan),rnd(tot.fact),rnd(tot.plan-tot.fact),pc(tot.fact,tot.plan),tot.pipe?rnd(tot.pipe):""]);
   var ws=XLSX.utils.aoa_to_sheet(a);
+  fmt(ws,4,[3,4,5,7],"#,##0.00");
+  fmt(ws,4,[6],"0.0%");
   ws["!cols"]=[{wch:8},{wch:34},{wch:28},{wch:15},{wch:15},{wch:15},{wch:12},{wch:15}];
 
   var h1=["Рамз","Номгӯй"],h2=["",""];
@@ -3168,12 +3179,15 @@ function exportBudget(){
   var b=[[title],[scope],[],h1,h2];
   rows.forEach(function(r){
     var x=[codeLabel(r.c.code),(r.sub?"   ":"")+r.c.name];
-    for(var m=0;m<12;m++)x.push(rnd(r.mp[m]),rnd(r.mf[m]));
+    // как на экране: пустая клетка вместо нуля по месяцу
+    for(var m=0;m<12;m++)x.push(r.mp[m]?rnd(r.mp[m]):"",r.mf[m]?rnd(r.mf[m]):"");
     x.push(rnd(r.plan),rnd(r.fact));b.push(x);
   });
-  var t=["","Ҳамагӣ"];for(m=0;m<12;m++)t.push(rnd(tot.mp[m]),rnd(tot.mf[m]));
+  var t=["","Ҳамагӣ"];for(m=0;m<12;m++)t.push(tot.mp[m]?rnd(tot.mp[m]):"",tot.mf[m]?rnd(tot.mf[m]):"");
   t.push(rnd(tot.plan),rnd(tot.fact));b.push(t);
   var ws2=XLSX.utils.aoa_to_sheet(b);
+  var mc=[];for(m=2;m<28;m++)mc.push(m);
+  fmt(ws2,5,mc,"#,##0");
   ws2["!merges"]=[];for(m=0;m<13;m++)ws2["!merges"].push({s:{r:3,c:2+m*2},e:{r:3,c:3+m*2}});
   ws2["!cols"]=[{wch:8},{wch:30}].concat(new Array(26).fill({wch:12}));
 
