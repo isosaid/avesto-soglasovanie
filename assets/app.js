@@ -282,7 +282,7 @@ var S={
   tab:"budget", filter:"all",
   contracts:[], requests:[], budget:[], protocols:[], signers:DEFAULT_SIGNERS.slice(),
   bYear:new Date().getFullYear(),
-  ceh:"all",
+  ceh:"all", dFrom:"", dTo:"",
   selReq:null, selCon:null, sheetFor:null,
   q:"", cur:"all", rest:"all", comp:"all", conMode:"cards",
   session:null, me:null, busy:false, loaded:false, error:null, gateErr:null
@@ -556,9 +556,41 @@ function errorNotice(){
 }
 
 /* ═══ общий фильтр: организация и цех — действует на всех вкладках ═══ */
+/* ── фильтр по датам: «аз — то» (с — по), пусто = без границы ──
+   Дата в данных бывает ISO (2026-06-17), русской (17.06.2026) или
+   с припиской («10.06.2026/01.09.2026», «10.08.2026 — ч/з Паранда-1»):
+   берём первую дату в строке. */
+function dayOf(s){
+  s=String(s||"");
+  var m=/(\d{4})-(\d{2})-(\d{2})/.exec(s);
+  if(m)return m[1]+"-"+m[2]+"-"+m[3];
+  m=/(\d{2})\.(\d{2})\.(\d{4})/.exec(s);
+  if(m)return m[3]+"-"+m[2]+"-"+m[1];
+  return "";
+}
+function dActive(){ return !!(S.dFrom||S.dTo); }
+function inDates(s){
+  if(!dActive())return true;
+  var d=dayOf(s); if(!d)return false;
+  if(S.dFrom&&d<S.dFrom)return false;
+  if(S.dTo&&d>S.dTo)return false;
+  return true;
+}
+/* месяц плана попадает в период, если пересекается с ним */
+function monthInDates(y,m){
+  if(!dActive())return true;
+  var mm=("0"+m).slice(-2), first=y+"-"+mm+"-01", last=y+"-"+mm+"-31";
+  if(S.dFrom&&last<S.dFrom)return false;
+  if(S.dTo&&first>S.dTo)return false;
+  return true;
+}
+function dLabel(){
+  if(!dActive())return "";
+  return (S.dFrom?dRu(S.dFrom):"…")+" — "+(S.dTo?dRu(S.dTo):"…");
+}
 function filterBar(){
   if(S.ceh!=="all"&&CEHS.indexOf(S.ceh)<0){S.ceh="all";lsSet("avesto.ceh","all");}
-  var nReq=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r);}).length;
+  var nReq=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r)&&inDates(r.date);}).length;
   var nCon=S.contracts.filter(conInScope).length;
   return '<div class="fbar">'+
     '<label><span>Ташкилот</span><select id="fbComp">'+
@@ -567,15 +599,23 @@ function filterBar(){
     '<label><span>Сех</span><select id="fbCeh">'+
     cehOptions(S.ceh==="all"?"":S.ceh,"Ҳама сехҳо · все цеха").replace('<option value="">','<option value="all">')+
     "</select></label>"+
-    '<span class="fbinfo">'+(S.comp==="all"&&S.ceh==="all"?"Фильтр нест · без фильтра":
+    '<label class="fbdate"><span>Сана</span><input type="date" id="fbFrom" value="'+esc(S.dFrom)+'" title="аз · с">'+
+    '<i class="fbdash">—</i><input type="date" id="fbTo" value="'+esc(S.dTo)+'" title="то · по"></label>'+
+    '<select id="fbPreset" title="Давра · период"><option value="">Давра · период…</option>'+
+    '<option value="m0">Ин моҳ · этот месяц</option><option value="m1">Моҳи гузашта · прошлый месяц</option>'+
+    '<option value="q0">Ин семоҳа · этот квартал</option><option value="y0">Ин сол · этот год</option></select>'+
+    '<span class="fbinfo">'+(S.comp==="all"&&S.ceh==="all"&&!dActive()?"Фильтр нест · без фильтра":
       "Дархостҳо: <b>"+nReq+"</b> · шартномаҳо: <b>"+nCon+"</b>")+"</span>"+
-    ((S.comp!=="all"||S.ceh!=="all")?'<button class="btn sm" id="fbReset">Тоза кардан · сбросить</button>':"")+
+    ((S.comp!=="all"||S.ceh!=="all"||dActive())?'<button class="btn sm" id="fbReset">Тоза кардан · сбросить</button>':"")+
     "</div>";
 }
 /* Контракт виден по цеху, если цех стоит у него самого или у любой его заявки:
    один контракт бывает разделён между цехами (VDL — 68 % / 32 %). */
 function conInScope(c){
   var reqs=S.requests.filter(function(r){return r.contractId===c.id;});
+  /* контракт в периоде, если в нём его дата, заявка или оплата */
+  if(dActive()&&!inDates(c.date)&&!reqs.some(function(r){return inDates(r.date);})&&
+     !(c.payments||[]).some(function(p){return inDates(p.date);}))return false;
   if(S.comp!=="all"&&reqs.length&&!reqs.some(function(r){return inScope(r.company);}))return false;
   if(S.ceh==="all")return true;
   if(String(c.ceh||"")===S.ceh)return true;
@@ -588,6 +628,7 @@ function renderRequests(){
     if(S.filter!=="all"&&derivedStatus(r)!==S.filter)return false;
     if(S.comp!=="all"&&!sameCompany(r.company,S.comp))return false;
     if(!inCeh(r))return false;
+    if(!inDates(r.date))return false;
     return true;
   });
   /* в выпадающем фильтре — организации, по которым заявки есть, плюс выбранная при входе */
@@ -820,6 +861,7 @@ function planOf(code,m){
     if(Number(b.year)!==Number(S.bYear))return;
     if(!inScope(b.company))return;
     if(S.ceh!=="all"&&String(b.ceh||"")!==S.ceh)return;
+    if(!monthInDates(Number(S.bYear),m))return;
     sum+=Number(b["m"+m])||0;
   });
   return sum;
@@ -859,6 +901,7 @@ function factOf(code,m){
       var t=monthOf(p.date);
       if(!t||t.year!==Number(S.bYear))return;
       if(m&&t.month!==m)return;
+      if(!inDates(p.date))return;
       sum+=p.tjs;
     });
   });
@@ -872,6 +915,7 @@ function pipelineOf(code){
     if(!inScope(r.company)||!inCeh(r))return;
     var st=derivedStatus(r);
     if(st!=="review"&&st!=="approved")return;
+    if(!inDates(r.date))return;
     var t=monthOf(r.date);
     if(t&&t.year!==Number(S.bYear))return;
     sum+=reqTotalTjs(r);
@@ -906,7 +950,7 @@ function codeContracts(code){
 }
 function codeRequests(code){
   return S.requests.filter(function(r){
-    return effCode(r)===String(code)&&inScope(r.company)&&inCeh(r);
+    return effCode(r)===String(code)&&inScope(r.company)&&inCeh(r)&&inDates(r.date);
   }).sort(function(a,b){return String(a.date||"").localeCompare(String(b.date||""));});
 }
 
@@ -1147,7 +1191,7 @@ function trancheLabel(c,n){
  * Решение совета — основание для контрактов: контракт ссылается на протокол,
  * и в карточке протокола видно, что по нему пошло в работу. */
 function protoList(){
-  return (S.protocols||[]).filter(function(x){return inScope(x.company);})
+  return (S.protocols||[]).filter(function(x){return inScope(x.company)&&inDates(x.date);})
     .sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
 }
 function findProto(id){
@@ -1342,7 +1386,7 @@ function delDoc(id){
  * Строка — заявка, столбец — вид документа. Пустая клетка сразу показывает,
  * чего не хватает: SWIFT после оплаты, ГТД после растаможки и т.д. */
 function renderDocs(){
-  var reqs=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r);})
+  var reqs=S.requests.filter(function(r){return inScope(r.company)&&inCeh(r)&&inDates(r.date);})
     .sort(function(a,b){return String(b.date||"").localeCompare(String(a.date||""));});
   var kinds=DOC_KINDS;
   var h='<section class="panel"><div class="bhead"><div>'+
@@ -1413,7 +1457,7 @@ function renderLog(){
   all.forEach(function(x){var n=x.byName||"—";if(people.indexOf(n)<0)people.push(n);});
   people.sort(function(a,b){return a.localeCompare(b,"ru");});
   var who=S.logWho||"all";
-  var list=all.filter(function(x){return who==="all"||(x.byName||"—")===who;});
+  var list=all.filter(function(x){return (who==="all"||(x.byName||"—")===who)&&inDates(x.at);});
   var h='<section class="panel"><div class="bhead"><div><h2>Журнал</h2>'+
     "<p>Кӣ, кай ва чӣ кор кард · кто, когда и что сделал — последние "+all.length+" действий</p></div>"+
     '<div class="btools"><select id="logWho"><option value="all">Ҳама · все</option>'+
@@ -1469,7 +1513,8 @@ function renderBudget(){
   var head='<div class="bhead">'+
     '<div><p class="borg">'+esc(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+"</p>"+
     "<h2>Маълумот оиди рафти иҷрои буҷет дар соли "+esc(String(S.bYear))+"</h2>"+
-    (S.ceh!=="all"?'<p class="bceh">'+esc(S.ceh)+"</p>":"")+"</div>"+
+    (S.ceh!=="all"?'<p class="bceh">'+esc(S.ceh)+"</p>":"")+
+    (dActive()?'<p class="bceh">Давра · период: '+esc(dLabel())+"</p>":"")+"</div>"+
     '<div class="btools">'+
 
     '<select id="bYear">'+ylist.map(function(y){
@@ -2155,10 +2200,32 @@ function wire(){
   };
   var fh=document.getElementById("fbCeh");
   if(fh)fh.onchange=function(){S.ceh=fh.value||"all";S.selReq=null;S.selCon=null;lsSet("avesto.ceh",S.ceh);render();};
+  var setDates=function(a,b){
+    S.dFrom=a||"";S.dTo=b||"";S.selReq=null;S.selCon=null;
+    if(S.dFrom&&S.dTo&&S.dFrom>S.dTo){var t=S.dFrom;S.dFrom=S.dTo;S.dTo=t;}
+    lsSet("avesto.dFrom",S.dFrom);lsSet("avesto.dTo",S.dTo);
+    // бюджет считается по году: период из другого года переключает год
+    var y=Number((S.dFrom||S.dTo||"").slice(0,4));
+    if(y&&S.tab==="budget"&&y!==Number(S.bYear))S.bYear=y;
+    render();
+  };
+  var ff=document.getElementById("fbFrom"),ft=document.getElementById("fbTo");
+  if(ff)ff.onchange=function(){setDates(ff.value,S.dTo);};
+  if(ft)ft.onchange=function(){setDates(S.dFrom,ft.value);};
+  var fp=document.getElementById("fbPreset");
+  if(fp)fp.onchange=function(){
+    var d=new Date(),y=d.getFullYear(),m=d.getMonth();
+    var iso=function(dt){return dt.getFullYear()+"-"+("0"+(dt.getMonth()+1)).slice(-2)+"-"+("0"+dt.getDate()).slice(-2);};
+    var v=fp.value;
+    if(v==="m0")setDates(iso(new Date(y,m,1)),iso(new Date(y,m+1,0)));
+    else if(v==="m1")setDates(iso(new Date(y,m-1,1)),iso(new Date(y,m,0)));
+    else if(v==="q0"){var q=Math.floor(m/3)*3;setDates(iso(new Date(y,q,1)),iso(new Date(y,q+3,0)));}
+    else if(v==="y0")setDates(y+"-01-01",y+"-12-31");
+  };
   var fr=document.getElementById("fbReset");
   if(fr)fr.onclick=function(){
-    S.comp="all";S.ceh="all";S.selReq=null;S.selCon=null;
-    lsSet("avesto.lastCompany","");lsSet("avesto.ceh","all");render();
+    S.comp="all";S.ceh="all";S.dFrom="";S.dTo="";S.selReq=null;S.selCon=null;
+    lsSet("avesto.lastCompany","");lsSet("avesto.ceh","all");lsSet("avesto.dFrom","");lsSet("avesto.dTo","");render();
   };
   var bh=document.getElementById("bCeh");
   if(bh)bh.onchange=function(){S.ceh=bh.value||"all";lsSet("avesto.ceh",S.ceh);render();};
@@ -3158,6 +3225,7 @@ function filterSuffix(){
   var t=[];
   if(S.comp!=="all")t.push(S.comp);
   if(S.ceh!=="all")t.push(S.ceh);
+  if(dActive())t.push(dLabel().replace(/ — /,"–").replace(/…/g,""));
   return t.length?t.join(", ").replace(/["«»\/\\:*?<>|]/g,"")+" — ":"";
 }
 
@@ -3184,7 +3252,8 @@ function exportBudget(){
     });
   };
   var title="Маълумот оиди рафти иҷрои буҷет дар соли "+S.bYear;
-  var scope=(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+(S.ceh!=="all"?" · "+S.ceh:"");
+  var scope=(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+(S.ceh!=="all"?" · "+S.ceh:"")+
+    (dActive()?" · давра: "+dLabel():"");
 
   var a=[[title],[scope],[],
     ["КОД","Номгӯй","Название","Нақша","Иҷроиш","Фарқият","Иҷроиш бо %","Дар раванд"]];
@@ -3339,7 +3408,8 @@ function paintThemeBtn(){
 S.session=loadSession();
 S.me=S.session?S.session.role.key:null;
 if(S.session)S.comp=lsGet("avesto.lastCompany")||"all";
-S.ceh=lsGet("avesto.ceh")||"all";   // организация, выбранная при входе
+S.ceh=lsGet("avesto.ceh")||"all";
+S.dFrom=lsGet("avesto.dFrom")||""; S.dTo=lsGet("avesto.dTo")||"";   // организация, выбранная при входе
 var foot=document.getElementById("footText");
 if(foot&&CFG.FOOTER)foot.textContent=CFG.FOOTER;
 render();
