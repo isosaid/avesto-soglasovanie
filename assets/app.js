@@ -1640,8 +1640,9 @@ function editCodes(){
       '<button class="btn" type="button" id="codeAdd">+ Моддаи нав · новая статья</button></div>'+
       '<p class="hint">Группа — строка с пустым полем «Гурӯҳ» (выделена жирным); переименовать группу — исправить её название, '+
       'перенести статью в другую группу — ввести код группы в поле «Гурӯҳ». «+» в строке группы добавляет в неё подстатью. '+
+      '× у подстатьи в работе удаляет её, а план и заявки переносит в её группу (до «Нигоҳ доштан» можно вернуть ↶). '+
       'Название можно ввести на одном языке — таджикском или русском. Код — только цифры, например 1030 или 5000. «Гурӯҳ» делает статью подстатьёй: '+
-      "её план и иҷроиш войдут в итог группы. ● — статья уже в заявке, контракте или плане, "+
+      "её план и иҷроиш войдут в итог группы. ● — группа уже в заявке, контракте или плане: "+
       "её можно переименовать и сменить ей код (заявки, контракты и план перейдут на новый код), но не удалить.</p>",
     okText:"Нигоҳ доштан",
     onOpen:function(root){
@@ -1673,7 +1674,14 @@ function editCodes(){
         for(var q=0;q<sbs.length;q++)(function(b){b.onclick=function(){addSub(Number(b.dataset.sub));};})(sbs[q]);
         var ds=box.querySelectorAll("[data-del]");
         for(var i=0;i<ds.length;i++)(function(b){
-          b.onclick=function(){collect(root);rows.splice(Number(b.dataset.del),1);redraw();};
+          b.onclick=function(){
+            collect(root);
+            var x=rows[Number(b.dataset.del)];
+            var kids=rows.filter(function(y){return !y.drop&&x.code&&y.parent===x.code;});
+            if(kids.length){toast("Дар гурӯҳ зермоддаҳо ҳастанд · в группе есть подстатьи ("+
+              kids.map(function(y){return y.code;}).join(", ")+") — сначала удалите их или перенесите в другую группу",true);return;}
+            rows.splice(Number(b.dataset.del),1);redraw();
+          };
         })(ds[i]);
         /* Смена кода или группы обновляет только списки групп: перерисовка
            всей таблицы стёрла бы то, что человек в этот момент набирает. */
