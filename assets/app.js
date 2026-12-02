@@ -1434,6 +1434,19 @@ function renderLog(){
   return h;
 }
 
+/* Строка статьи: своё плюс подстатьи, как «1 000» в таблице холдинга —
+   итог по группе, а не отдельный расход. */
+function budgetLine(c){
+  var mp=[],mf=[],plan=0,fact=0,kids=childrenOf(c.code);
+  for(var m=1;m<=12;m++){
+    var p=planOf(c.code,m),f=factOf(c.code,m);
+    kids.forEach(function(k){p+=planOf(k.code,m);f+=factOf(k.code,m);});
+    mp.push(p); mf.push(f); plan+=p; fact+=f;
+  }
+  var pipe=pipelineOf(c.code);
+  kids.forEach(function(k){pipe+=pipelineOf(k.code);});
+  return {c:c,plan:plan,fact:fact,mp:mp,mf:mf,pipe:pipe,group:!!c.group,sub:!!c.parent};
+}
 function renderBudget(){
   var years={},nowY=new Date().getFullYear();
   years[nowY]=1; years[S.bYear]=1;
@@ -1441,20 +1454,7 @@ function renderBudget(){
   S.requests.forEach(function(r){var t=monthOf(r.date);if(t)years[t.year]=1;});
   var ylist=Object.keys(years).map(Number).sort();
 
-  /* Строка статьи: своё плюс подстатьи, как «1 000» в таблице холдинга —
-     итог по группе, а не отдельный расход. */
-  function lineOf(c){
-    var mp=[],mf=[],plan=0,fact=0,kids=childrenOf(c.code);
-    for(var m=1;m<=12;m++){
-      var p=planOf(c.code,m),f=factOf(c.code,m);
-      kids.forEach(function(k){p+=planOf(k.code,m);f+=factOf(k.code,m);});
-      mp.push(p); mf.push(f); plan+=p; fact+=f;
-    }
-    var pipe=pipelineOf(c.code);
-    kids.forEach(function(k){pipe+=pipelineOf(k.code);});
-    return {c:c,plan:plan,fact:fact,mp:mp,mf:mf,pipe:pipe,group:!!c.group,sub:!!c.parent};
-  }
-  var rows=BUDGET_CODES.map(lineOf);
+  var rows=BUDGET_CODES.map(budgetLine);
 
   /* В итог берём только верхний уровень: иначе подстатьи сосчитались бы дважды */
   var tot={plan:0,fact:0,pipe:0,mp:[],mf:[]};
@@ -1513,7 +1513,7 @@ function budgetYear(rows,tot){
     '<tr><th class=r>Нақша</th><th class=r>Иҷроиш</th><th class=r>Фарқият</th>'+
     '<th class="r pcth">Иҷроиш бо %</th></tr></thead><tbody>';
   rows.forEach(function(r){
-    h+='<tr class="clickrow'+(r.group?" grp":"")+(r.sub?" lvl2":"")+
+    h+='<tr class="clickrow'+(r.sub?" lvl2":" grp")+
        '" data-code="'+r.c.code+'"><td class=mono>'+esc(codeLabel(r.c.code))+"</td>"+
        "<td>"+esc(r.c.name)+'<span class="sub">'+esc(r.c.ru)+"</span></td>"+
        '<td class="r">'+nf(r.plan,2)+"</td>"+
@@ -1536,7 +1536,7 @@ function budgetMonths(rows,tot){
   for(m=0;m<12;m++)h+='<th class="r sm">Нақша</th><th class="r sm">Иҷроиш</th>';
   h+='<th class="r sm">Нақша</th><th class="r sm">Иҷроиш</th></tr></thead><tbody>';
   rows.forEach(function(r){
-    h+='<tr class="'+(r.group?"grp":(r.sub?"lvl2":""))+'"><td class=mono>'+
+    h+='<tr class="'+(r.sub?"lvl2":"grp")+'"><td class=mono>'+
        esc(codeLabel(r.c.code))+"</td><td>"+esc(r.c.name)+"</td>";
     for(var m=0;m<12;m++){
       h+='<td class="r sm">'+(r.mp[m]?nf(r.mp[m],0):"")+"</td>"+
@@ -1603,13 +1603,20 @@ function editCodes(){
       "<th>Название (рус.)</th><th>Гурӯҳ · входит в</th><th></th></tr></thead><tbody>"+
       rows.map(function(x,i){
         var used=x.orig?codeInUse(x.orig):"";
+        /* Подстатья в работе удаляется переносом: её план, заявки и контракты
+           уходят в группу — итог группы не меняется. */
+        if(x.drop)return '<tr data-i="'+i+'" class="dropped"><td class="mono">'+esc(x.orig)+"</td>"+
+          '<td colspan="3"><s>'+esc(x.name||x.ru)+"</s> — нест мешавад · будет удалена; "+
+          esc(used)+" перейдёт в группу "+esc(groupText(x.moveTo))+"</td>"+
+          '<td class="r"><button class="addsub" type="button" data-undo="'+i+'" title="Бекор · вернуть">↶</button></td></tr>';
         return '<tr data-i="'+i+'"'+(x.parent?' class="lvl2"':' class="grp"')+'><td><input class="cc" inputmode="numeric" value="'+esc(x.code)+'"></td>'+
           '<td><input class="cn" value="'+esc(x.name)+'"></td>'+
           '<td><input class="cr" value="'+esc(x.ru)+'"></td>'+
           '<td><input class="cp" list="codeGroups" placeholder="— асосӣ · верхний уровень —" value="'+esc(groupText(x.parent))+'"></td>'+
           '<td class="r nowrap"><button class="addsub" type="button" data-sub="'+i+'"'+(x.parent?" hidden":"")+
-            ' title="Зермоддаи нав дар ин гурӯҳ · подстатья в эту группу">+</button>'+(used
-            ?'<span class="hint" title="Статья в работе: '+esc(used)+'">●</span>'
+            ' title="Зермоддаи нав дар ин гурӯҳ · подстатья в эту группу">+</button>'+(used&&!x.parent
+            ?'<span class="hint" title="Группа в работе: '+esc(used)+' — удалить нельзя, можно переименовать">●</span>'
+            :used?'<button class="x" type="button" data-drop="'+i+'" title="Нест кардан · удалить (план и заявки перейдут в группу)">×</button>'
             :'<button class="x" type="button" data-del="'+i+'" title="Нест кардан">×</button>')+"</td></tr>";
       }).join("")+'</tbody></table><datalist id="codeGroups">'+groupList()+"</datalist>";
   }
@@ -1617,6 +1624,7 @@ function editCodes(){
     var trs=root.querySelectorAll(".codegrid tr[data-i]");
     for(var i=0;i<trs.length;i++){
       var x=rows[Number(trs[i].dataset.i)];
+      if(x.drop)continue;
       x.code=trs[i].querySelector(".cc").value.replace(/\s+/g,"");
       x.name=trs[i].querySelector(".cn").value.trim();
       x.ru=trs[i].querySelector(".cr").value.trim();
@@ -1643,6 +1651,7 @@ function editCodes(){
         var trs=box.querySelectorAll("tr[data-i]");
         for(var i=0;i<trs.length;i++){
           var x=rows[Number(trs[i].dataset.i)],inp=trs[i].querySelector(".cp");
+          if(x.drop)continue;
           if(x.parent&&x.parent.charAt(0)!=="?")inp.value=groupText(x.parent);
           trs[i].className=x.parent?"lvl2":"grp";
           var sb=trs[i].querySelector(".addsub");if(sb)sb.hidden=!!x.parent;
@@ -1650,6 +1659,16 @@ function editCodes(){
         var dl=box.querySelector("#codeGroups");if(dl)dl.innerHTML=groupList();
       }
       function wire(){
+        var dr=box.querySelectorAll("[data-drop],[data-undo]");
+        for(var w=0;w<dr.length;w++)(function(b){b.onclick=function(){
+          collect(root);
+          var x=rows[Number(b.dataset.drop||b.dataset.undo)];
+          if(b.dataset.drop){
+            if(!x.parent||x.parent.charAt(0)==="?"){toast("Сначала укажите группу статьи",true);return;}
+            x.drop=true;x.moveTo=x.parent;
+          }else{x.drop=false;x.code=x.orig;}
+          redraw();
+        };})(dr[w]);
         var sbs=box.querySelectorAll("[data-sub]");
         for(var q=0;q<sbs.length;q++)(function(b){b.onclick=function(){addSub(Number(b.dataset.sub));};})(sbs[q]);
         var ds=box.querySelectorAll("[data-del]");
@@ -1705,7 +1724,7 @@ function editCodes(){
     },
     onOk:function(root){
       collect(root);
-      var list=rows.filter(function(x){return x.code||x.name;});
+      var list=rows.filter(function(x){return !x.drop&&(x.code||x.name);});
       var seen={};
       for(var i=0;i<list.length;i++){
         var x=list[i];
@@ -1728,7 +1747,12 @@ function editCodes(){
          заявках, контрактах и плане. Удалённой считаем только статью,
          которой больше нет ни под старым, ни под новым кодом. */
       var renames={};
-      rows.forEach(function(x){if(x.orig&&x.code&&x.orig!==x.code&&seen[x.code])renames[x.orig]=x.code;});
+      rows.forEach(function(x){if(!x.drop&&x.orig&&x.code&&x.orig!==x.code&&seen[x.code])renames[x.orig]=x.code;});
+      for(i=0;i<rows.length;i++){
+        var d=rows[i];if(!d.drop)continue;
+        if(!seen[d.moveTo]){toast("Группа "+d.moveTo+" для статьи "+d.orig+" удалена — верните статью (↶) или оставьте группу",true);return false;}
+        renames[d.orig]=d.moveTo;
+      }
       /* Цепочки разрешены: 2000→4000 и одновременно 1000→2000. Каждая ссылка
          переносится один раз — по своему старому коду. */
       var gone=BUDGET_CODES.filter(function(c){return !seen[c.code]&&!renames[c.code]&&codeInUse(c.code);});
@@ -1827,14 +1851,18 @@ function editBudget(){
   S.budget.forEach(function(b){
     if(Number(b.year)!==Number(S.bYear)||!sameCompany(b.company,S.comp))return;
     if(String(b.ceh||"")!==(S.ceh==="all"?"":S.ceh))return;
-    cur[String(b.code)]=b;
+    /* После удаления подстатьи её план переходит в группу — у группы может
+       оказаться две строки. Складываем, иначе при сохранении одна потерялась бы. */
+    var k=String(b.code),o=cur[k];
+    if(!o){cur[k]=Object.assign({},b);return;}
+    for(var m=1;m<=12;m++)o["m"+m]=(Number(o["m"+m])||0)+(Number(b["m"+m])||0);
   });
   var h='<div class="bedit"><table class="grid"><thead><tr><th>Рамз</th><th>Номгӯй</th>';
   for(var m=0;m<12;m++)h+='<th class="r sm">'+MONTHS_TJ[m].slice(0,3)+"</th>";
   h+='<th class="r">Ҳамагӣ</th></tr></thead><tbody>';
   BUDGET_CODES.forEach(function(c){
     var b=cur[c.code]||{};
-    h+='<tr class="'+(c.group?"grp":(c.parent?"lvl2":""))+'" data-code="'+c.code+'">'+
+    h+='<tr class="'+(c.parent?"lvl2":"grp")+'" data-code="'+c.code+'">'+
        '<td class=mono>'+esc(codeLabel(c.code))+"</td><td>"+esc(c.name)+"</td>";
     for(var m=1;m<=12;m++){
       h+='<td class="sm"><input class="bin" data-m="'+m+'" inputmode="decimal" value="'+
@@ -2165,7 +2193,11 @@ document.getElementById("meBtn").onclick=function(){
 };
 document.getElementById("reloadBtn").onclick=function(){reload();};
 document.getElementById("importBtn").onclick=openImport;
-document.getElementById("exportBtn").onclick=exportRegistry;
+/* Экспорт выгружает то, что на экране: на вкладке «Буҷет» — бюджет,
+   на остальных — реестр контрактов «Мархилаи-2». Оба — по текущему фильтру. */
+document.getElementById("exportBtn").onclick=function(){
+  if(S.tab==="budget")exportBudget(); else exportRegistry();
+};
 document.getElementById("xlsxInput").onchange=function(e){
   handleFile(e.target.files&&e.target.files[0]);
   e.target.value="";
@@ -2999,7 +3031,7 @@ function applyImport(p,mode){
 var XCOL = 41; // A..AO
 function exportRegistry(){
   if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
-  var list=S.contracts.slice().sort(function(a,b){
+  var list=S.contracts.filter(conInScope).sort(function(a,b){
     return (parseInt(String(a.id).replace(/\D/g,""),10)||0)-(parseInt(String(b.id).replace(/\D/g,""),10)||0);
   });
   var A=function(){var r=[];for(var i=0;i<XCOL;i++)r.push(null);return r;};
@@ -3086,13 +3118,69 @@ function exportRegistry(){
   XLSX.utils.book_append_sheet(wb,ws,"общ");
   var out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   var blob=new Blob([out],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-  var fname="Мархилаи-2 — реестр "+new Date().toISOString().slice(0,10)+".xlsx";
+  var fname="Мархилаи-2 — реестр "+filterSuffix()+new Date().toISOString().slice(0,10)+".xlsx";
   saveFile(blob,fname,list.length);
+}
+function filterSuffix(){
+  var t=[];
+  if(S.comp!=="all")t.push(S.comp);
+  if(S.ceh!=="all")t.push(S.ceh);
+  return t.length?t.join(", ").replace(/["«»\/\\:*?<>|]/g,"")+" — ":"";
+}
+
+/* ═══ выгрузка бюджета — как таблица на экране: год и помесячно ═══ */
+function exportBudget(){
+  if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
+  var rows=BUDGET_CODES.map(budgetLine);
+  var tot={plan:0,fact:0,pipe:0,mp:[],mf:[]};
+  for(var m=0;m<12;m++){tot.mp[m]=0;tot.mf[m]=0;}
+  rows.forEach(function(r){
+    if(r.sub)return;
+    tot.plan+=r.plan;tot.fact+=r.fact;tot.pipe+=r.pipe;
+    for(var m=0;m<12;m++){tot.mp[m]+=r.mp[m];tot.mf[m]+=r.mf[m];}
+  });
+  var rnd=function(v){return Math.round(v*100)/100;};
+  var pc=function(f,p){return p>0?rnd(f/p*100):"";};
+  var title="Маълумот оиди рафти иҷрои буҷет дар соли "+S.bYear;
+  var scope=(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+(S.ceh!=="all"?" · "+S.ceh:"");
+
+  var a=[[title],[scope],[],
+    ["КОД","Номгӯй","Название","Нақша","Иҷроиш","Фарқият","Иҷроиш бо %","Дар раванд"]];
+  rows.forEach(function(r){
+    a.push([codeLabel(r.c.code),(r.sub?"   ":"")+r.c.name,r.c.ru||"",rnd(r.plan),rnd(r.fact),
+      rnd(r.plan-r.fact),pc(r.fact,r.plan),r.pipe?rnd(r.pipe):""]);
+  });
+  a.push(["","Ҳамагӣ","",rnd(tot.plan),rnd(tot.fact),rnd(tot.plan-tot.fact),pc(tot.fact,tot.plan),tot.pipe?rnd(tot.pipe):""]);
+  var ws=XLSX.utils.aoa_to_sheet(a);
+  ws["!cols"]=[{wch:8},{wch:34},{wch:28},{wch:15},{wch:15},{wch:15},{wch:12},{wch:15}];
+
+  var h1=["Рамз","Номгӯй"],h2=["",""];
+  for(m=0;m<12;m++){h1.push(MONTHS_TJ[m],"");h2.push("Нақша","Иҷроиш");}
+  h1.push("Ҳамагӣ","");h2.push("Нақша","Иҷроиш");
+  var b=[[title],[scope],[],h1,h2];
+  rows.forEach(function(r){
+    var x=[codeLabel(r.c.code),(r.sub?"   ":"")+r.c.name];
+    for(var m=0;m<12;m++)x.push(rnd(r.mp[m]),rnd(r.mf[m]));
+    x.push(rnd(r.plan),rnd(r.fact));b.push(x);
+  });
+  var t=["","Ҳамагӣ"];for(m=0;m<12;m++)t.push(rnd(tot.mp[m]),rnd(tot.mf[m]));
+  t.push(rnd(tot.plan),rnd(tot.fact));b.push(t);
+  var ws2=XLSX.utils.aoa_to_sheet(b);
+  ws2["!merges"]=[];for(m=0;m<13;m++)ws2["!merges"].push({s:{r:3,c:2+m*2},e:{r:3,c:3+m*2}});
+  ws2["!cols"]=[{wch:8},{wch:30}].concat(new Array(26).fill({wch:12}));
+
+  var wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"Сол");
+  XLSX.utils.book_append_sheet(wb,ws2,"Моҳҳо");
+  var out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
+  var blob=new Blob([out],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  saveFile(blob,"Буҷет "+S.bYear+" — "+filterSuffix()+new Date().toISOString().slice(0,10)+".xlsx",
+    rows.length,"Буҷет выгружен: "+rows.length+" моддаҳо · статей");
 }
 /* Обычная страница скачивает ссылкой; страница, открытая внутри Claude,
    отдаёт файл только через механизм площадки. */
-function saveFile(blob,fname,count){
-  var done=function(){toast("Реестр выгружен: "+count+" шартнома");};
+function saveFile(blob,fname,count,msg){
+  var done=function(){toast(msg||("Реестр выгружен: "+count+" шартнома"));};
   var fail=function(){toast("Боргирӣ нашуд · не удалось выгрузить файл",true);};
   if(window.claude&&window.claude.use){
     window.claude.use("downloads").then(function(d){

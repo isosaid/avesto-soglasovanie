@@ -13,7 +13,7 @@
 /* тема применяется до отрисовки, чтобы страница не мигала */
 try{var t=localStorage.getItem("avesto.theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}
 </script>
-<link rel="stylesheet" href="assets/styles.css?v=32">
+<link rel="stylesheet" href="assets/styles.css?v=33">
 </head>
 <body>
 
@@ -33,7 +33,7 @@ try{var t=localStorage.getItem("avesto.theme");if(t==="light"||t==="dark")docume
     </nav>
     <div class="tools">
       <button type="button" id="importBtn" title="Загрузить реестр из файла Excel">Импорт</button>
-      <button type="button" id="exportBtn" title="Выгрузить реестр в Excel в формате «Мархилаи-2»">Экспорт</button>
+      <button type="button" id="exportBtn" title="Выгрузить в Excel: на вкладке «Буҷет» — бюджет, на остальных — реестр «Мархилаи-2» (по фильтру)">Экспорт</button>
       <button type="button" id="themeBtn" title="Замина: равшан / торик · фон: светлый / тёмный">☀</button>
       <button type="button" id="reloadBtn" title="Навсозӣ · обновить данные">↻</button>
       <button type="button" id="meBtn" title="Войти как подписант">Даромад · войти</button>
@@ -56,7 +56,7 @@ try{var t=localStorage.getItem("avesto.theme");if(t==="light"||t==="dark")docume
 <div id="toastHost"></div>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
-<script src="assets/config.js?v=32"></script>
-<script src="assets/app.js?v=32"></script>
+<script src="assets/config.js?v=33"></script>
+<script src="assets/app.js?v=33"></script>
 </body>
 </html>

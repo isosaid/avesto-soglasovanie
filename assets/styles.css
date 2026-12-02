@@ -409,6 +409,7 @@ table.codegrid tr.lvl2 .cn{border-left:3px solid var(--rule-strong)}
 table.codegrid .nowrap{white-space:nowrap}
 table.codegrid .addsub{border:1px solid var(--rule-strong);background:none;color:var(--ink);border-radius:4px;
   width:22px;height:22px;line-height:18px;padding:0;cursor:pointer;margin-right:4px;font-weight:700}
+table.codegrid tr.dropped td{color:var(--ink-faint);background:var(--paper)}
 .codeadd{display:flex;gap:8px;flex-wrap:wrap}
 .codeadd .btn{flex:1 1 220px}
 @media (max-width:640px){table.codes{min-width:600px}}
