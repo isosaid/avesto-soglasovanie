@@ -3036,7 +3036,7 @@ function applyImport(p,mode){
 }
 
 /* ═══ выгрузка реестра в Excel — та же шапка, что в файле финотдела ═══ */
-var XCOL = 41; // A..AO
+var XCOL = 43; // A..AO — шапка финотдела, AP..AQ — цех и статья бюджета
 function exportRegistry(){
   if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
   var list=S.contracts.filter(conInScope).sort(function(a,b){
@@ -3052,6 +3052,7 @@ function exportRegistry(){
   h4[11]="ПО ДОГОВОРАМ"; h4[17]="ЗАЯВКА-2"; h4[25]="ВСЕГО ВЫДЕЛЕНО";
   h4[26]="К оплате - согласно инвойса"; h4[33]="Фактическая Оплата";
   h4[39]="ВСЕГО ОПЛАТА"; h4[40]="Фактический Остаток к выплате от суммы контракта";
+  h4[41]="Цех (Подразделение)"; h4[42]="Моддаи буҷет · статья";
   h5[11]="Заявка"; h5[13]="Выделено"; h5[15]="Остаток";
   h5[17]="Заявка"; h5[20]="Выделено"; h5[23]="Остаток";
   h5[26]="К оплате-1транш"; h5[28]="К оплате-2транш"; h5[30]="К оплате-3транш"; h5[32]="ИТОГО";
@@ -3072,8 +3073,22 @@ function exportRegistry(){
     /* даты пишем как «дд.мм.гггг»: ISO-строку Excel распознаёт как дату
        и сдвигает её на день по часовому поясу */
     var dOut=function(s){ var t=dRu(s); return t==="—"?(s||""):t; };
+    /* условие транша: дата из графика (2026-06-17) → 17.06.2026, текст оставляем */
+    var cOut=function(s){ s=String(s||""); return /^\d{4}-\d{2}-\d{2}/.test(s)?dRu(s):s; };
+    /* копейки без «хвостов» плавающей точки: 606.87058999 → 606.87 */
+    var m2=function(x){ return Math.round(n(x)*100)/100; };
+    /* В шаблоне три места под транш и три под оплату. Если их больше,
+       третье место — сумма остальных, чтобы итоги строки сходились. */
+    var fold=function(list,dateOf,amtOf){
+      if(list.length<=3)return list.map(function(x){return [dateOf(x),amtOf(x)];});
+      var head=list.slice(0,2).map(function(x){return [dateOf(x),amtOf(x)];});
+      var rest=list.slice(2);
+      head.push([dateOf(rest[0])+" … "+dateOf(rest[rest.length-1])+" ("+rest.length+")",
+        rest.reduce(function(a,x){return a+amtOf(x);},0)]);
+      return head;
+    };
     r[0]=idx+1; r[1]=dOut(c.date); r[2]=c.supplier||""; r[3]=c.country||"";
-    r[4]=c.no||""; r[5]=c.object||""; r[6]=c.product||""; r[7]=c.currency||"";
+    r[4]=String(c.no||""); r[5]=c.object||""; r[6]=c.product||""; r[7]=c.currency||"";
     r[9]=inv; r[10]=n(c.rate);
     r[11]=n(c.reqAmount); r[12]=n(c.reqTjs);
     r[13]=n(c.allocAmount); r[14]=n(c.allocTjs);
@@ -3082,14 +3097,17 @@ function exportRegistry(){
     r[20]=n(c.alloc2Rate); r[21]=n(c.alloc2Amount); r[22]=n(c.alloc2Tjs);
     r[23]=n(c.req2Amount)-n(c.alloc2Amount); r[24]=n(c.req2Tjs)-n(c.alloc2Tjs);
     r[25]=n(c.allocTotal);
-    [0,1,2].forEach(function(k){
-      if(plan[k]){ r[26+k*2]=plan[k].cond||""; r[27+k*2]=n(plan[k].amount); }
+    fold(plan.filter(function(x){return x.cond||n(x.amount);}),
+      function(x){return cOut(x.cond);},function(x){return n(x.amount);}).forEach(function(v,k){
+      r[26+k*2]=v[0]; r[27+k*2]=m2(v[1]);
     });
-    r[32]=inv-planSum;
-    (c.payments||[]).slice(0,3).forEach(function(p,k){
-      r[33+k*2]=dOut(p.date); r[34+k*2]=n(p.amount);
+    r[32]=m2(inv-planSum);
+    fold(c.payments||[],function(p){return dOut(p.date);},function(p){return n(p.amount);}).forEach(function(v,k){
+      r[33+k*2]=v[0]; r[34+k*2]=m2(v[1]);
     });
-    r[39]=paid; r[40]=inv-paid;
+    r[39]=m2(paid); r[40]=m2(inv-paid);
+    r[41]=c.ceh||""; r[42]=c.code?codeLabel(c.code)+" "+codeName(c.code):"";
+    for(var q=9;q<26;q++)if(typeof r[q]==="number")r[q]=(q===10||q===17||q===20)?r[q]:m2(r[q]);
     rows.push(r);
     var cur=c.currency||"—";
     tot[cur]=tot[cur]||{inv:0,paid:0,rest:0};
@@ -3099,12 +3117,13 @@ function exportRegistry(){
   rows.push(A());
   Object.keys(tot).forEach(function(cur){
     var r=A();
-    r[6]="Итого:"; r[7]=cur; r[9]=tot[cur].inv; r[39]=tot[cur].paid; r[40]=tot[cur].rest;
+    r[6]="Итого:"; r[7]=cur; r[9]=Math.round(tot[cur].inv*100)/100;
+    r[39]=Math.round(tot[cur].paid*100)/100; r[40]=Math.round(tot[cur].rest*100)/100;
     rows.push(r);
   });
   var rt=A();
   rt[6]="Итого в сомонӣ:";
-  rt[39]=list.reduce(function(s,c){return s+paidTjs(c);},0);
+  rt[39]=Math.round(list.reduce(function(s,c){return s+paidTjs(c);},0)*100)/100;
   rows.push(rt);
 
   var ws=XLSX.utils.aoa_to_sheet(rows);
@@ -3117,11 +3136,17 @@ function exportRegistry(){
     {s:{r:4,c:26},e:{r:4,c:27}}, {s:{r:4,c:28},e:{r:4,c:29}}, {s:{r:4,c:30},e:{r:4,c:31}},
     {s:{r:4,c:33},e:{r:4,c:34}}, {s:{r:4,c:35},e:{r:4,c:36}}, {s:{r:4,c:37},e:{r:4,c:38}}
   ];
-  [0,1,2,3,4,5,6,7,9,10,25,32,39,40].forEach(function(c){
+  [0,1,2,3,4,5,6,7,9,10,25,32,39,40,41,42].forEach(function(c){
     ws["!merges"].push({s:{r:3,c:c},e:{r:5,c:c}});
   });
   ws["!cols"]=[{wch:5},{wch:13},{wch:38},{wch:16},{wch:20},{wch:12},{wch:34},{wch:7},{wch:5},
-               {wch:14},{wch:9}].concat(new Array(30).fill({wch:13}));
+               {wch:14},{wch:9}].concat(new Array(30).fill({wch:13})).concat([{wch:28},{wch:30}]);
+  /* суммы — с разрядами, курсы — четыре знака */
+  var R=XLSX.utils.decode_range(ws["!ref"]);
+  for(var ri=6;ri<=R.e.r;ri++)for(var ci=9;ci<=40;ci++){
+    var cell=ws[XLSX.utils.encode_cell({r:ri,c:ci})];
+    if(cell&&cell.t==="n")cell.z=(ci===10||ci===17||ci===20)?"0.0000":"#,##0.00";
+  }
   var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,"общ");
   var out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
