@@ -325,7 +325,13 @@ function localSave(){
     JSON.stringify({contracts:S.contracts,requests:S.requests,budget:S.budget,codes:BUDGET_CODES,cehs:CEHS}));}catch(e){}
 }
 
+/* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
+var NEED_SERVER=3;
+function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
+var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
+  "Deploy → Manage deployments → ✏️ → New version → Deploy";
 function applyState(d){
+  S.serverVer=Number(d.serverVer)||0;
   S.contracts=d.contracts||[];
   S.requests=d.requests||[];
   S.budget=d.budget||[];
@@ -435,6 +441,8 @@ function render(){
   document.body.classList.toggle("gate",gate);
   if(gate){ view.innerHTML=renderGate(); wireGate(); return; }
   view.innerHTML=(OFFLINE?offlineNotice():(READONLY?readonlyNotice():""))+(S.error?errorNotice():"")+
+    (serverOld()&&isAdminMe()?'<div class="notice warn"><b>Code.gs кӯҳна аст · старая версия сервера.</b> '+
+      esc(OLD_SERVER_MSG.split(": ")[1]||"")+". Без этого не работают перенос и удаление статей.</div>":"")+
     (S.tab==="log"?"":filterBar())+
     (S.tab==="budget"?renderBudget():
      S.tab==="protocols"?renderProtocols():
@@ -1835,6 +1843,8 @@ function editCodes(){
           .sort(function(a,b){return Number(a.code)-Number(b.code);})
           .forEach(function(k){ordered.push(k);});
       });
+      // старый сервер не знает переноса — он бы ответил «статья в работе, удалить нельзя»
+      if(Object.keys(renames).length&&serverOld()){toast(OLD_SERVER_MSG,true);return false;}
       send("saveCodes",{codes:ordered.map(function(x){
         return {code:x.code,name:x.name,ru:x.ru,parent:x.parent};
       }),renames:renames},"Моддаҳо сабт шуданд · статьи сохранены");

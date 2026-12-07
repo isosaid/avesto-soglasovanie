@@ -200,6 +200,10 @@ function uid(prefix) {
 
 /* ─────────────────────────── чтение ─────────────────────────── */
 
+/* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
+   если развёрнут старый (иначе, например, перенос статей молча не работает). */
+var SERVER_VER = 3;
+
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
   var payments  = readAll('payments');
@@ -282,7 +286,7 @@ function bootstrap(withLog) {
   });
   requests.forEach(function (r) { r.docs = byReq[r.id] || []; });
 
-  return {contracts: contracts, requests: requests, signers: publicSigners,
+  return {serverVer: SERVER_VER, contracts: contracts, requests: requests, signers: publicSigners,
           budget: budget, protocols: protocols, log: log || undefined, codes: codes, cehs: cehs,
           serverTime: new Date().toISOString()};
 }
