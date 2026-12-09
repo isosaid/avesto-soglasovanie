@@ -1917,6 +1917,13 @@ function editCehs(){
   });
 }
 
+/* число для клетки плана: без разрядов, до двух знаков, запятая: 104166,67 */
+function planCell(v){
+  v=cellNum(v);
+  if(!v)return "";
+  var r=Math.round(v*100)/100;
+  return String(r).replace(".",",");
+}
 function editBudget(){
   if(S.comp==="all"){
     toast("Аввал ташкилотро интихоб кунед · сначала выберите организацию",true);
@@ -1940,10 +1947,13 @@ function editBudget(){
     h+='<tr class="'+(c.parent?"lvl2":"grp")+'" data-code="'+c.code+'">'+
        '<td class=mono>'+esc(codeLabel(c.code))+"</td><td>"+esc(c.name)+"</td>";
     for(var m=1;m<=12;m++){
+      /* было nf(v,0): 104166,67 показывалось как 104167, и при сохранении
+         копейки терялись — план за год менялся. Показываем как есть. */
       h+='<td class="sm"><input class="bin" data-m="'+m+'" inputmode="decimal" value="'+
-         (Number(b["m"+m])||0?nf(Number(b["m"+m]),0).replace(/\s/g,""):"")+'"></td>';
+         planCell(b["m"+m])+'"></td>';
     }
-    h+='<td class="r rowsum">0</td></tr>';
+    h+='<td class="r"><input class="byr" inputmode="decimal" title="Сумма за год: введите — разложится по 12 месяцам, '+
+       'копейки остатка уйдут в декабрь, итог совпадёт до дирама"></td></tr>';
   });
   h+="</tbody></table></div>";
 
@@ -1951,21 +1961,35 @@ function editBudget(){
     title:"Нақшаи буҷет · план на "+S.bYear+" — "+S.comp+
       " · "+(S.ceh==="all"?"умумӣ, бе сех · общий, без цеха":S.ceh),
     wide:true,
-    body:h+'<p class="hint">Суммы в сомони. Пустая клетка — ноль. Иҷроиш считается от заявок и здесь не вводится. '+
+    body:h+'<p class="hint">Суммы в сомони, с дирамами (104166,67). «Ҳамагӣ» можно ввести за год — сумма разложится по 12 месяцам, остаток дирамов уйдёт в декабрь. Пустая клетка — ноль. Иҷроиш считается от заявок и здесь не вводится. '+
       'Нужна новая статья или другое название — <a href="#" id="toCodes">Моддаҳо · статьи</a>.</p>',
     okText:"Нигоҳ доштан",
     onOpen:function(root,close){
       var tc=root.querySelector("#toCodes");
       if(tc)tc.onclick=function(e){e.preventDefault();close();setTimeout(editCodes,0);};
+      // считаем в дирамах (целые), чтобы 0,1+0,2 не давало 0,30000000004
       var recalc=function(){
         var trs=root.querySelectorAll("tr[data-code]");
         for(var i=0;i<trs.length;i++){
-          var ins=trs[i].querySelectorAll(".bin"),sum=0;
-          for(var j=0;j<ins.length;j++)sum+=cellNum(ins[j].value);
-          trs[i].querySelector(".rowsum").textContent=nf(sum,0);
+          var ins=trs[i].querySelectorAll(".bin"),cents=0;
+          for(var j=0;j<ins.length;j++)cents+=Math.round(cellNum(ins[j].value)*100);
+          var y=trs[i].querySelector(".byr");
+          if(document.activeElement!==y)y.value=cents?nf(cents/100,2):"";
         }
       };
-      root.addEventListener("input",recalc);
+      root.addEventListener("input",function(e){if(e.target.classList.contains("bin"))recalc();});
+      /* сумма за год → 12 равных частей; остаток дирамов — в декабрь */
+      root.addEventListener("change",function(e){
+        var y=e.target;if(!y.classList.contains("byr"))return;
+        var cents=Math.round(cellNum(y.value)*100);
+        var base=Math.round(cents/12),last=cents-base*11;
+        var ins=y.closest("tr").querySelectorAll(".bin");
+        for(var j=0;j<ins.length;j++){
+          var c=j===ins.length-1?last:base;
+          ins[j].value=c?planCell(c/100):"";
+        }
+        y.blur();recalc();
+      });
       recalc();
     },
     onOk:function(root){
@@ -1974,7 +1998,7 @@ function editBudget(){
         var code=trs[i].dataset.code,o={code:code},any=false;
         var ins=trs[i].querySelectorAll(".bin");
         for(var j=0;j<ins.length;j++){
-          var v=cellNum(ins[j].value);
+          var v=Math.round(cellNum(ins[j].value)*100)/100;
           o["m"+ins[j].dataset.m]=v;
           if(v)any=true;
         }
