@@ -912,18 +912,58 @@ function monthOf(d){
   return null;
 }
 /* иҷроиш по статье и месяцу */
+/* ── Иҷроиш: все оплаты, каждая ровно один раз ──
+   1) оплата привязана к заявке → статья, цех и ташкилот заявки;
+   2) оплата по контракту без заявки → статья и цех контракта, а если у
+      контракта их нет — общие для всех его заявок (одна статья на всех);
+   3) заявка отмечена «оплачено», а оплат по ней нет → её сумма, но только
+      если по контракту нет оплат без заявки (иначе это одни и те же деньги). */
+function factEntries(){
+  var out=[];
+  var one=function(list){
+    var u={};list.forEach(function(v){if(v)u[v]=1;});
+    var k=Object.keys(u);return k.length===1?k[0]:"";
+  };
+  S.contracts.forEach(function(c){
+    var reqs=S.requests.filter(function(r){return r.contractId===c.id;});
+    var byId={};reqs.forEach(function(r){byId[r.id]=r;});
+    var cCode=String(c.code||"")||one(reqs.map(function(r){return String(r.code||"");}));
+    var cCeh=String(c.ceh||"")||one(reqs.map(function(r){return String(r.ceh||"");}));
+    var cComp=one(reqs.map(function(r){return String(r.company||"");}));
+    var loose=false;
+    (c.payments||[]).forEach(function(p){
+      var tjs=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||Number(c.rate)||0);
+      var r=p.requestId?byId[p.requestId]||findReq(p.requestId):null;
+      if(r)out.push({code:effCode(r),ceh:effCeh(r),company:r.company,date:p.date||r.paidAt||"",tjs:tjs,con:c.id,req:r.id});
+      else{loose=true;out.push({code:cCode,ceh:cCeh,company:cComp,date:p.date||"",tjs:tjs,con:c.id});}
+    });
+    reqs.forEach(function(r){
+      if(!r.paidAt||loose)return;
+      var has=(c.payments||[]).some(function(p){return String(p.requestId||"")===String(r.id);});
+      if(!has)out.push({code:effCode(r),ceh:effCeh(r),company:r.company,date:r.paidAt,tjs:reqTotalTjs(r),con:c.id,req:r.id});
+    });
+  });
+  // заявки без контракта, отмеченные оплаченными
+  S.requests.forEach(function(r){
+    if(r.paidAt&&!findCon(r.contractId))
+      out.push({code:effCode(r),ceh:effCeh(r),company:r.company,date:r.paidAt,tjs:reqTotalTjs(r),req:r.id});
+  });
+  return out;
+}
+function factInScope(e){
+  if(S.comp!=="all"&&e.company&&!sameCompany(e.company,S.comp))return false;
+  if(S.ceh!=="all"&&e.ceh!==S.ceh)return false;
+  return true;
+}
 function factOf(code,m){
   var sum=0;
-  S.requests.forEach(function(r){
-    if(effCode(r)!==String(code))return;
-    if(!inScope(r.company)||!inCeh(r))return;
-    reqPayments(r).forEach(function(p){
-      var t=monthOf(p.date);
-      if(!t||t.year!==Number(S.bYear))return;
-      if(m&&t.month!==m)return;
-      if(!inDates(p.date))return;
-      sum+=p.tjs;
-    });
+  factEntries().forEach(function(e){
+    if(e.code!==String(code)||!factInScope(e))return;
+    var t=monthOf(e.date);
+    if(!t||t.year!==Number(S.bYear))return;
+    if(m&&t.month!==m)return;
+    if(!inDates(e.date))return;
+    sum+=e.tjs;
   });
   return sum;
 }
@@ -1554,6 +1594,16 @@ function renderBudget(){
   var note=orphan>0?'<p class="hint bnote">Дархостҳо бе рамзи буҷет: '+nf(orphan,2)+
     ' сомонӣ — в бюджет не попадают. <button class="linkbtn" id="fixCodes">Рамз гузоштан · '+
     "проставить статьи</button></p>":"";
+  /* оплаты, которым не нашлась статья: контракт без статьи, а у заявок разные или никаких */
+  var lost={sum:0,cons:{}};
+  factEntries().forEach(function(e){
+    if(e.code||!factInScope(e))return;
+    var t=monthOf(e.date);if(!t||t.year!==Number(S.bYear)||!inDates(e.date))return;
+    lost.sum+=e.tjs;if(e.con)lost.cons[e.con]=1;
+  });
+  if(lost.sum>0)note+='<p class="hint bnote">Пардохтҳо бе рамзи буҷет: '+nf(lost.sum,2)+' сомонӣ ('+
+    Object.keys(lost.cons).length+' шартнома) — оплаты по контрактам без статьи в иҷроиш не попадают. '+
+    'Укажите статью в карточке контракта.</p>';
 
   return '<section class="panel budget">'+head+body+
     (S.bMode==="months"?"":hint)+note+"</section>";
