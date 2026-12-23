@@ -873,15 +873,43 @@ function effCode(r){
   return c&&c.code?String(c.code):"";
 }
 
-/* план по статье и месяцу (месяц 1..12), 0 — если не задан */
-function planOf(code,m){
+/* ── годы бюджета ──
+   Без фильтра дат — выбранный год. С периодом «01.01.2026 — 31.12.2027»
+   — все годы периода (2026 и 2027), иначе 2027 пропадал из итога. */
+function bYears(){
+  var y=Number(S.bYear);
+  if(!dActive())return [y];
+  var a=S.dFrom?Number(S.dFrom.slice(0,4)):0, b=S.dTo?Number(S.dTo.slice(0,4)):0;
+  if(a&&!b)b=Math.max(a,y);
+  if(b&&!a)a=Math.min(b,y);
+  if(a>b){var t=a;a=b;b=t;}
+  if(b-a>9)a=b-9;
+  var out=[];for(var k=a;k<=b;k++)out.push(k);
+  return out;
+}
+function inBYears(y){ return bYears().indexOf(Number(y))>-1; }
+function yearsLabel(){
+  var ys=bYears();
+  return ys.length>1?ys[0]+"–"+ys[ys.length-1]:String(ys[0]);
+}
+/* месяцы бюджета по порядку: {y,m}, только попавшие в период */
+function bPeriods(){
+  var out=[];
+  bYears().forEach(function(y){
+    for(var m=1;m<=12;m++)if(monthInDates(y,m))out.push({y:y,m:m});
+  });
+  return out;
+}
+/* план по статье за месяц m (1..12) года y; без y — за все годы периода */
+function planOf(code,m,y){
   var sum=0;
   S.budget.forEach(function(b){
     if(String(b.code)!==String(code))return;
-    if(Number(b.year)!==Number(S.bYear))return;
+    var by=Number(b.year);
+    if(y?by!==Number(y):!inBYears(by))return;
     if(!inScope(b.company))return;
     if(S.ceh!=="all"&&String(b.ceh||"")!==S.ceh)return;
-    if(!monthInDates(Number(S.bYear),m))return;
+    if(!monthInDates(by,m))return;
     sum+=Number(b["m"+m])||0;
   });
   return sum;
@@ -955,12 +983,12 @@ function factInScope(e){
   if(S.ceh!=="all"&&e.ceh!==S.ceh)return false;
   return true;
 }
-function factOf(code,m){
+function factOf(code,m,y){
   var sum=0;
   factEntries().forEach(function(e){
     if(e.code!==String(code)||!factInScope(e))return;
     var t=monthOf(e.date);
-    if(!t||t.year!==Number(S.bYear))return;
+    if(!t||(y?t.year!==Number(y):!inBYears(t.year)))return;
     if(m&&t.month!==m)return;
     if(!inDates(e.date))return;
     sum+=e.tjs;
@@ -977,7 +1005,7 @@ function pipelineOf(code){
     if(st!=="review"&&st!=="approved")return;
     if(!inDates(r.date))return;
     var t=monthOf(r.date);
-    if(t&&t.year!==Number(S.bYear))return;
+    if(t&&!inBYears(t.year))return;
     sum+=reqTotalTjs(r);
   });
   return sum;
@@ -1061,7 +1089,7 @@ function fixCodes(){
 
 function openCode(code){
   var cons=codeContracts(code),reqs=codeRequests(code);
-  var plan=0; for(var m=1;m<=12;m++)plan+=planOf(code,m);
+  var plan=0; for(var m=1;m<=12;m++)plan+=planOf(code,m);   // за все годы периода
   var fact=factOf(code,0),pipe=pipelineOf(code);
 
   var h='<dl class="kv"><div><dt>Нақша</dt><dd class="num">'+nf(plan,2)+"</dd></div>"+
@@ -1540,16 +1568,31 @@ function renderLog(){
 
 /* Строка статьи: своё плюс подстатьи, как «1 000» в таблице холдинга —
    итог по группе, а не отдельный расход. */
+/* mp/mf — по месяцам из bPeriods(): при периоде на два года 24 месяца */
 function budgetLine(c){
   var mp=[],mf=[],plan=0,fact=0,kids=childrenOf(c.code);
-  for(var m=1;m<=12;m++){
-    var p=planOf(c.code,m),f=factOf(c.code,m);
-    kids.forEach(function(k){p+=planOf(k.code,m);f+=factOf(k.code,m);});
+  bPeriods().forEach(function(q){
+    var p=planOf(c.code,q.m,q.y),f=factOf(c.code,q.m,q.y);
+    kids.forEach(function(k){p+=planOf(k.code,q.m,q.y);f+=factOf(k.code,q.m,q.y);});
     mp.push(p); mf.push(f); plan+=p; fact+=f;
-  }
+  });
   var pipe=pipelineOf(c.code);
   kids.forEach(function(k){pipe+=pipelineOf(k.code);});
   return {c:c,plan:plan,fact:fact,mp:mp,mf:mf,pipe:pipe,group:!!c.group,sub:!!c.parent};
+}
+function budgetTotals(rows){
+  var n=bPeriods().length,tot={plan:0,fact:0,pipe:0,mp:[],mf:[]};
+  for(var m=0;m<n;m++){tot.mp[m]=0;tot.mf[m]=0;}
+  rows.forEach(function(r){
+    if(r.sub)return;   // подстатьи уже в группе
+    tot.plan+=r.plan; tot.fact+=r.fact; tot.pipe+=r.pipe;
+    for(var m=0;m<n;m++){tot.mp[m]+=r.mp[m];tot.mf[m]+=r.mf[m];}
+  });
+  return tot;
+}
+/* подпись месяца: «Январ», а при нескольких годах — «Январ 2027» */
+function periodLabel(q){
+  return MONTHS_TJ[q.m-1]+(bYears().length>1?" "+q.y:"");
 }
 function renderBudget(){
   var years={},nowY=new Date().getFullYear();
@@ -1561,23 +1604,17 @@ function renderBudget(){
   var rows=BUDGET_CODES.map(budgetLine);
 
   /* В итог берём только верхний уровень: иначе подстатьи сосчитались бы дважды */
-  var tot={plan:0,fact:0,pipe:0,mp:[],mf:[]};
-  for(var m=0;m<12;m++){tot.mp[m]=0;tot.mf[m]=0;}
-  rows.forEach(function(r){
-    if(r.sub)return;
-    tot.plan+=r.plan; tot.fact+=r.fact; tot.pipe+=r.pipe;
-    for(var m=0;m<12;m++){tot.mp[m]+=r.mp[m];tot.mf[m]+=r.mf[m];}
-  });
+  var tot=budgetTotals(rows);
 
   var mode=S.bMode==="months"?"months":"year";
   var head='<div class="bhead">'+
     '<div><p class="borg">'+esc(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+"</p>"+
-    "<h2>Маълумот оиди рафти иҷрои буҷет дар соли "+esc(String(S.bYear))+"</h2>"+
+    "<h2>Маълумот оиди рафти иҷрои буҷет дар "+(bYears().length>1?"солҳои ":"соли ")+esc(yearsLabel())+"</h2>"+
     (S.ceh!=="all"?'<p class="bceh">'+esc(S.ceh)+"</p>":"")+
     (dActive()?'<p class="bceh">Давра · период: '+esc(dLabel())+"</p>":"")+"</div>"+
     '<div class="btools">'+
 
-    '<select id="bYear">'+ylist.map(function(y){
+    '<select id="bYear"'+(bYears().length>1?' disabled title="Годы заданы периодом в фильтре «Сана»"':"")+'>'+ylist.map(function(y){
       return '<option value="'+y+'"'+(y===Number(S.bYear)?" selected":"")+">"+y+"</option>";
     }).join("")+"</select>"+
     '<div class="seg"><button data-bmode="year" aria-pressed="'+(mode==="year")+'">Сол</button>'+
@@ -1598,7 +1635,7 @@ function renderBudget(){
   var lost={sum:0,cons:{}};
   factEntries().forEach(function(e){
     if(e.code||!factInScope(e))return;
-    var t=monthOf(e.date);if(!t||t.year!==Number(S.bYear)||!inDates(e.date))return;
+    var t=monthOf(e.date);if(!t||!inBYears(t.year)||!inDates(e.date))return;
     lost.sum+=e.tjs;if(e.con)lost.cons[e.con]=1;
   });
   if(lost.sum>0)note+='<p class="hint bnote">Пардохтҳо бе рамзи буҷет: '+nf(lost.sum,2)+' сомонӣ ('+
@@ -1623,7 +1660,7 @@ function diffCell(d){
 function budgetYear(rows,tot){
   var h='<table class="grid bgrid"><thead>'+
     '<tr><th rowspan=2>КОД</th><th rowspan=2>Номгӯй</th>'+
-    '<th colspan=4 class="c yr">Соли '+esc(String(S.bYear))+"</th>"+
+    '<th colspan=4 class="c yr">'+(bYears().length>1?"Солҳои ":"Соли ")+esc(yearsLabel())+"</th>"+
     '<th rowspan=2 class="r">Дар раванд</th></tr>'+
     '<tr><th class=r>Нақша</th><th class=r>Иҷроиш</th><th class=r>Фарқият</th>'+
     '<th class="r pcth">Иҷроиш бо %</th></tr></thead><tbody>';
@@ -1645,22 +1682,23 @@ function budgetYear(rows,tot){
 }
 
 function budgetMonths(rows,tot){
+  var P=bPeriods(),n=P.length;
   var h='<table class="grid bgrid months"><thead><tr><th rowspan=2>Рамз</th><th rowspan=2>Номгӯй</th>';
-  for(var m=0;m<12;m++)h+='<th colspan=2 class="r mgrp">'+MONTHS_TJ[m]+"</th>";
+  for(var m=0;m<n;m++)h+='<th colspan=2 class="r mgrp">'+esc(periodLabel(P[m]))+"</th>";
   h+='<th colspan=2 class="r mgrp">Ҳамагӣ</th></tr><tr>';
-  for(m=0;m<12;m++)h+='<th class="r sm">Нақша</th><th class="r sm">Иҷроиш</th>';
+  for(m=0;m<n;m++)h+='<th class="r sm">Нақша</th><th class="r sm">Иҷроиш</th>';
   h+='<th class="r sm">Нақша</th><th class="r sm">Иҷроиш</th></tr></thead><tbody>';
   rows.forEach(function(r){
     h+='<tr class="'+(r.sub?"lvl2":"grp")+'"><td class=mono>'+
        esc(codeLabel(r.c.code))+"</td><td>"+esc(r.c.name)+"</td>";
-    for(var m=0;m<12;m++){
+    for(var m=0;m<n;m++){
       h+='<td class="r sm">'+(r.mp[m]?nf(r.mp[m],0):"")+"</td>"+
          '<td class="r sm fact">'+(r.mf[m]?nf(r.mf[m],0):"")+"</td>";
     }
     h+='<td class="r">'+nf(r.plan,0)+'</td><td class="r fact">'+nf(r.fact,0)+"</td></tr>";
   });
   h+='</tbody><tfoot><tr><td></td><td>Ҳамагӣ</td>';
-  for(m=0;m<12;m++)h+='<td class="r sm">'+(tot.mp[m]?nf(tot.mp[m],0):"")+"</td>"+
+  for(m=0;m<n;m++)h+='<td class="r sm">'+(tot.mp[m]?nf(tot.mp[m],0):"")+"</td>"+
     '<td class="r sm fact">'+(tot.mf[m]?nf(tot.mf[m],0):"")+"</td>";
   h+='<td class="r">'+nf(tot.plan,0)+'</td><td class="r fact">'+nf(tot.fact,0)+
      "</td></tr></tfoot></table>";
@@ -3369,13 +3407,8 @@ function filterSuffix(){
 function exportBudget(){
   if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
   var rows=BUDGET_CODES.map(budgetLine);
-  var tot={plan:0,fact:0,pipe:0,mp:[],mf:[]};
-  for(var m=0;m<12;m++){tot.mp[m]=0;tot.mf[m]=0;}
-  rows.forEach(function(r){
-    if(r.sub)return;
-    tot.plan+=r.plan;tot.fact+=r.fact;tot.pipe+=r.pipe;
-    for(var m=0;m<12;m++){tot.mp[m]+=r.mp[m];tot.mf[m]+=r.mf[m];}
-  });
+  var tot=budgetTotals(rows);
+  var P=bPeriods(),n=P.length;
   var rnd=function(v){return Math.round(v*100)/100;};
   /* процент — долей, чтобы Excel показал «12,5 %» и мог считать */
   var pc=function(f,p){return p>0?Math.round(f/p*10000)/10000:"";};
@@ -3387,7 +3420,7 @@ function exportBudget(){
       if(cell&&cell.t==="n")cell.z=z;
     });
   };
-  var title="Маълумот оиди рафти иҷрои буҷет дар соли "+S.bYear;
+  var title="Маълумот оиди рафти иҷрои буҷет дар "+(bYears().length>1?"солҳои ":"соли ")+yearsLabel();
   var scope=(S.comp==="all"?"Ҳамаи ташкилотҳо":S.comp)+(S.ceh!=="all"?" · "+S.ceh:"")+
     (dActive()?" · давра: "+dLabel():"");
 
@@ -3404,29 +3437,29 @@ function exportBudget(){
   ws["!cols"]=[{wch:8},{wch:34},{wch:28},{wch:15},{wch:15},{wch:15},{wch:12},{wch:15}];
 
   var h1=["Рамз","Номгӯй"],h2=["",""];
-  for(m=0;m<12;m++){h1.push(MONTHS_TJ[m],"");h2.push("Нақша","Иҷроиш");}
+  for(var m=0;m<n;m++){h1.push(periodLabel(P[m]),"");h2.push("Нақша","Иҷроиш");}
   h1.push("Ҳамагӣ","");h2.push("Нақша","Иҷроиш");
   var b=[[title],[scope],[],h1,h2];
   rows.forEach(function(r){
     var x=[codeLabel(r.c.code),(r.sub?"   ":"")+r.c.name];
     // как на экране: пустая клетка вместо нуля по месяцу
-    for(var m=0;m<12;m++)x.push(r.mp[m]?rnd(r.mp[m]):"",r.mf[m]?rnd(r.mf[m]):"");
+    for(var m=0;m<n;m++)x.push(r.mp[m]?rnd(r.mp[m]):"",r.mf[m]?rnd(r.mf[m]):"");
     x.push(rnd(r.plan),rnd(r.fact));b.push(x);
   });
-  var t=["","Ҳамагӣ"];for(m=0;m<12;m++)t.push(tot.mp[m]?rnd(tot.mp[m]):"",tot.mf[m]?rnd(tot.mf[m]):"");
+  var t=["","Ҳамагӣ"];for(m=0;m<n;m++)t.push(tot.mp[m]?rnd(tot.mp[m]):"",tot.mf[m]?rnd(tot.mf[m]):"");
   t.push(rnd(tot.plan),rnd(tot.fact));b.push(t);
   var ws2=XLSX.utils.aoa_to_sheet(b);
-  var mc=[];for(m=2;m<28;m++)mc.push(m);
+  var mc=[];for(m=2;m<4+n*2;m++)mc.push(m);
   fmt(ws2,5,mc,"#,##0");
-  ws2["!merges"]=[];for(m=0;m<13;m++)ws2["!merges"].push({s:{r:3,c:2+m*2},e:{r:3,c:3+m*2}});
-  ws2["!cols"]=[{wch:8},{wch:30}].concat(new Array(26).fill({wch:12}));
+  ws2["!merges"]=[];for(m=0;m<=n;m++)ws2["!merges"].push({s:{r:3,c:2+m*2},e:{r:3,c:3+m*2}});
+  ws2["!cols"]=[{wch:8},{wch:30}].concat(new Array(2+n*2).fill({wch:12}));
 
   var wb=XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb,ws,"Сол");
   XLSX.utils.book_append_sheet(wb,ws2,"Моҳҳо");
   var out=XLSX.write(wb,{bookType:"xlsx",type:"array"});
   var blob=new Blob([out],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
-  saveFile(blob,"Буҷет "+S.bYear+" — "+filterSuffix()+new Date().toISOString().slice(0,10)+".xlsx",
+  saveFile(blob,"Буҷет "+yearsLabel()+" — "+filterSuffix()+new Date().toISOString().slice(0,10)+".xlsx",
     rows.length,"Буҷет выгружен: "+rows.length+" моддаҳо · статей");
 }
 /* Обычная страница скачивает ссылкой; страница, открытая внутри Claude,
