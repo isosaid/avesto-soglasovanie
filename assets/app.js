@@ -1474,21 +1474,24 @@ function conDocsBlock(c){
     :'<p class="hint">Файл замима нашудааст. Нажмите «+», чтобы приложить договор, спецификацию '+
      "или допсоглашение — PDF, Word, Excel, скан или фото.</p>")+"</section>";
 }
-function addConDoc(c){
+function addConDoc(c,preset){
   if(!API){toast("Бе база замима кардан мумкин нест · без базы вложения недоступны",true);return;}
   if(serverOld()){toast(OLD_SERVER_MSG,true);return;}
+  preset=preset||[];
   modal({
     title:"Ҳуҷҷати шартнома · № "+(c.no||""),
     body:'<div><label class="f">Навъ · тип</label><select id="dKind">'+
       CON_DOC_KINDS.map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+"</option>";}).join("")+
       "</select></div>"+
-      '<div><label class="f">Файлҳо · можно несколько</label><input type="file" id="dFile" multiple '+
-      'accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip,.rar,.txt,.rtf,.odt"></div>'+
+      (preset.length?'<div><label class="f">Файл</label><p class="acc"><b>'+
+        preset.map(function(f){return esc(f.name);}).join("<br>")+"</b></p></div>"
+      :'<div><label class="f">Файлҳо · можно несколько</label><input type="file" id="dFile" multiple '+
+      'accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip,.rar,.txt,.rtf,.odt"></div>')+
       '<p class="hint">PDF, Word, Excel, скан или фото — до 8 МБ каждый. Файлы ложатся в ту же папку на Диске, '+
       "что и документы заявок, и открываются по ссылке.</p>",
     okText:"Замима кардан",
     onOk:function(root){
-      var files=[].slice.call(root.querySelector("#dFile").files||[]);
+      var files=preset.length?preset:[].slice.call(root.querySelector("#dFile").files||[]);
       var kind=root.querySelector("#dKind").value;
       if(!files.length){toast("Файл интихоб нашуд · файл не выбран",true);return false;}
       var big=files.filter(function(f){return f.size>DOC_MAX;});
@@ -2284,6 +2287,8 @@ function conDoc(c){
         (n(c.allocTotal)?"<div><dt>Ҳамагӣ ҷудошуда</dt><dd class=\"num\">"+nf(c.allocTotal,0)+"</dd></div>":"")+
         "</dl></section>";
     })()+
+    /* документы — сразу под реквизитами, чтобы «+» был виден без прокрутки */
+    conDocsBlock(c)+
     (function(){
       var tr=tranches(c);
       if(!tr.length)return "<section><h3>Графики пардохт · транши</h3>"+
@@ -2326,7 +2331,6 @@ function conDoc(c){
     money(bal,c.currency)+"</dd></div>"+
     '<div><dt>Эквиваленти сомонӣ</dt><dd class="num">'+nf(paidTjs(c),2)+"</dd></div></dl>"+
     '<div class="bar" style="margin-top:12px;height:9px"><i style="width:'+(inv?Math.min(100,pd/inv*100).toFixed(1):0)+'%"></i></div></section>'+
-    conDocsBlock(c)+
     "<section><h3>Дархостҳои вобаста · связанные заявки</h3>"+
     (linked.length?'<div class="paylist">'+linked.map(function(r){
       var st=derivedStatus(r);
@@ -3224,6 +3228,9 @@ function handleFile(file){
   /* «Импорт» читает только реестр Excel. Договор в PDF или Word сюда не грузят —
      раньше это давало «Cannot find Workbook stream». */
   if(!/\.(xlsx|xlsm|xls)$/i.test(file.name)){
+    // открыт контракт — сразу предлагаем приложить файл к нему
+    var oc=S.tab==="contracts"&&S.selCon?findCon(S.selCon):null;
+    if(oc){addConDoc(oc,[file]);return;}
     toast("«Импорт» — только реестр Excel (.xlsx). Договор, PDF или Word приложите в карточке контракта: "+
       "«Ҳуҷҷатҳои шартнома» → «+»",true);
     return;
