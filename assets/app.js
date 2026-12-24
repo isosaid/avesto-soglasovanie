@@ -1474,12 +1474,21 @@ function conDocsBlock(c){
     :'<p class="hint">Файл замима нашудааст. Нажмите «+», чтобы приложить договор, спецификацию '+
      "или допсоглашение — PDF, Word, Excel, скан или фото.</p>")+"</section>";
 }
-function addConDoc(c,preset){
+function uploadConFile(conId,f,kind){
+  return readBuf(f).then(function(buf){
+    var bytes=new Uint8Array(buf),bin="",CH=0x8000;
+    for(var i=0;i<bytes.length;i+=CH)bin+=String.fromCharCode.apply(null,bytes.subarray(i,i+CH));
+    return apiPost("uploadDoc",{contractId:conId,kind:kind,name:f.name,
+      mime:f.type||"application/octet-stream",data:btoa(bin)});
+  });
+}
+function addConDoc(c,preset,after){
   if(!API){toast("Бе база замима кардан мумкин нест · без базы вложения недоступны",true);return;}
   if(serverOld()){toast(OLD_SERVER_MSG,true);return;}
   preset=preset||[];
   modal({
     title:"Ҳуҷҷати шартнома · № "+(c.no||""),
+    onCancel:after||null,
     body:'<div><label class="f">Навъ · тип</label><select id="dKind">'+
       CON_DOC_KINDS.map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+"</option>";}).join("")+
       "</select></div>"+
@@ -1503,7 +1512,7 @@ function addConDoc(c,preset){
         if(i>=files.length){
           S.busy=false;
           toast(fail.length?"Замима нашуд: "+fail.join(", "):"Замима шуд · приложено файлов: "+done,!!fail.length);
-          reload();return;
+          reload().then(function(){if(after)after();});return;
         }
         var f=files[i],fr=new FileReader();
         fr.onload=function(){
@@ -2471,7 +2480,7 @@ document.getElementById("exportBtn").onclick=function(){
   if(S.tab==="budget")exportBudget(); else exportRegistry();
 };
 document.getElementById("xlsxInput").onchange=function(e){
-  handleFile(e.target.files&&e.target.files[0]);
+  handleFiles(e.target.files);
   e.target.value="";
 };
 
@@ -2754,12 +2763,18 @@ function editRequest(r,preset){
     }
   });
 }
-function editContract(c){
+/* opts (необязательно): prefill — поля из разобранного договора,
+   attach — файл договора, прикрепляется к контракту после сохранения,
+   note — пояснение сверху формы, after — что делать дальше (следующий файл). */
+function editContract(c,opts){
+  opts=opts||{};
   var isNew=!c;
   var d=c?JSON.parse(JSON.stringify(c)):{
     no:"",date:new Date().toISOString().slice(0,10),supplier:"",country:"",object:"Мармарӣ",
     product:"",currency:"EUR",rate:10.81,bank:"",invoice:0,gtd:"",file:"",payments:[]
   };
+  if(opts.prefill)for(var pk in opts.prefill){var pv=opts.prefill[pk];if(pv)d[pk]=pv;}
+  if(opts.attach&&!d.file)d.file=opts.attach.name;
   var pl=(d.plan&&d.plan.length?d.plan:[{},{},{}]).slice();
   var num=function(id,label,val,hint){
     return '<div><label class="f">'+label+'</label><input id="'+id+'" class="num" inputmode="decimal" value="'+
@@ -2768,7 +2783,9 @@ function editContract(c){
   modal({
     title:isNew?"Шартномаи нав":"Таҳрири шартнома",
     wide:true,
-    body:'<fieldset class="grp"><legend>Шартнома</legend>'+
+    onCancel:opts.after||null,
+    body:(opts.note?'<div class="notice">'+opts.note+"</div>":"")+
+      '<fieldset class="grp"><legend>Шартнома</legend>'+
       '<div class="fgrid"><div><label class="f">№ шартнома *</label><input id="cNo" value="'+esc(d.no)+'"></div>'+
       '<div><label class="f">Сана</label><input id="cDate" type="date" value="'+esc(d.date)+'"></div>'+
       '<div><label class="f">Объекти дахлдор</label><input id="cObj" value="'+esc(d.object)+'"></div></div>'+
@@ -2923,6 +2940,15 @@ function editContract(c){
       }
       send("saveContract",{contract:d},isNew?"Шартнома сохта шуд":"Сабт шуд").then(function(res){
         if(res&&res.id)S.selCon=res.id; render();
+        if(opts.attach&&res&&res.id){
+          uploadConFile(res.id,opts.attach,"Шартнома · договор").then(function(){
+            toast("Шартнома сохта шуд, файл замима шуд · «"+opts.attach.name+"»");
+            reload().then(function(){if(opts.after)opts.after();});
+          }).catch(function(e){
+            toast("Шартнома сохта шуд, но файл не приложился: "+(e.message||e),true);
+            if(opts.after)opts.after();
+          });
+        }else if(opts.after)opts.after();
       });
     }
   });
@@ -3014,13 +3040,15 @@ function modal(opt){
     '<button class="btn '+(opt.danger?"dang":"pri")+'" data-x="o">'+esc(opt.okText||"ОК")+"</button></div></div></div>";
   var root=host.querySelector(".modal");
   function close(){host.innerHTML="";document.removeEventListener("keydown",onKey);}
-  function onKey(e){if(e.key==="Escape")close();}
-  var cancel=host.querySelector('[data-x="c"]'); if(cancel)cancel.onclick=close;
+  // закрыли без «ОК» (Бекор, Esc, клик мимо) — сообщаем, например чтобы взять следующий файл
+  function dismiss(){close();if(opt.onCancel)setTimeout(opt.onCancel,0);}
+  function onKey(e){if(e.key==="Escape")dismiss();}
+  var cancel=host.querySelector('[data-x="c"]'); if(cancel)cancel.onclick=dismiss;
   host.querySelector('[data-x="o"]').onclick=function(){
     if(opt.onOk&&opt.onOk(root)===false)return;
     close();
   };
-  host.querySelector(".scrim").onclick=function(e){if(e.target===e.currentTarget)close();};
+  host.querySelector(".scrim").onclick=function(e){if(e.target===e.currentTarget)dismiss();};
   document.addEventListener("keydown",onKey);
   if(opt.onOpen)opt.onOpen(root,close);
   var f=root.querySelector("input,textarea,select,[data-role]"); if(f)f.focus();
@@ -3220,21 +3248,129 @@ function readSheet(rows,hdr,sheetName){
   return {sheet:sheetName, contracts:contracts, payments:payments, skipped:skipped};
 }
 
+/* ═══ импорт договоров из PDF и Word ═══
+   Каждый файл: читаем текст → находим номер, дату, поставщика, страну, валюту,
+   сумму и товар → открываем форму «Шартномаи нав» с этими полями → после
+   сохранения сам файл прикрепляется к контракту. Если такой номер уже есть —
+   файл просто прикладывается к найденному контракту. */
+var LIBCDN="https://cdnjs.cloudflare.com/ajax/libs/";
+function loadScriptAny(urls){
+  return new Promise(function(res,rej){
+    var i=0;
+    var next=function(){
+      if(i>=urls.length)return rej(new Error("модуль не загрузился"));
+      var u=urls[i++],sc=document.createElement("script");
+      sc.src=u; sc.onload=function(){res(u);}; sc.onerror=next; document.head.appendChild(sc);
+    };
+    next();
+  });
+}
+var PDF_READY=null,DOCX_READY=null;
+function needPdf(){
+  if(!PDF_READY)PDF_READY=loadScriptAny([LIBCDN+"pdf.js/3.11.174/pdf.min.js","lib/pdf.min.js"]).then(function(u){
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc=u.replace("pdf.min.js","pdf.worker.min.js");
+  });
+  return PDF_READY;
+}
+function needDocx(){
+  if(!DOCX_READY)DOCX_READY=loadScriptAny([LIBCDN+"mammoth/1.6.0/mammoth.browser.min.js","lib/mammoth.browser.min.js"]);
+  return DOCX_READY;
+}
+function readBuf(file){
+  return new Promise(function(res,rej){
+    var fr=new FileReader();
+    fr.onload=function(){res(fr.result);}; fr.onerror=function(){rej(new Error("файл не прочитан"));};
+    fr.readAsArrayBuffer(file);
+  });
+}
+/* текст PDF построчно: куски одной строки склеиваем, строки — переводом строки */
+function pdfToText(buf){
+  var J="https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/";
+  return window.pdfjsLib.getDocument({data:buf,cMapUrl:J+"cmaps/",cMapPacked:true,
+    standardFontDataUrl:J+"standard_fonts/"}).promise.then(function(doc){
+    var pages=[],n=Math.min(doc.numPages,10);
+    var one=function(p){
+      return doc.getPage(p).then(function(pg){return pg.getTextContent();}).then(function(tc){
+        var out="",lastY=null;
+        tc.items.forEach(function(it){
+          var y=it.transform[5];
+          if(lastY!==null&&Math.abs(y-lastY)>3)out+="\n";
+          else if(out&&!/\s$/.test(out)&&it.str&&!/^\s/.test(it.str))out+=" ";
+          out+=it.str; if(it.str)lastY=y;
+          if(it.hasEOL){out+="\n";lastY=null;}
+        });
+        pages.push(out);
+      });
+    };
+    var chain=Promise.resolve();
+    for(var p=1;p<=n;p++)(function(p){chain=chain.then(function(){return one(p);});})(p);
+    return chain.then(function(){return pages.join("\n\n");});
+  });
+}
+function fileToText(file){
+  var nm=file.name.toLowerCase();
+  if(/\.pdf$/.test(nm))return needPdf().then(function(){return readBuf(file);}).then(pdfToText);
+  if(/\.docx$/.test(nm))return needDocx().then(function(){return readBuf(file);}).then(function(buf){
+    return window.mammoth.extractRawText({arrayBuffer:buf}).then(function(r){return r.value||"";});
+  });
+  if(/\.(txt|csv)$/.test(nm))return file.text();
+  return Promise.resolve(null);   // .doc, сканы-картинки — текста не достать
+}
+function sameNo(a,b){
+  var k=function(x){return String(x||"").toLowerCase().replace(/[\s_\-.\/№]/g,"");};
+  return k(a)&&k(a)===k(b);
+}
+function importContractDocs(files){
+  if(!API&&!OFFLINE){toast("Режими танҳо дидан",true);return;}
+  if(API&&serverOld()){toast(OLD_SERVER_MSG,true);return;}
+  var queue=files.slice(),total=files.length;
+  var next=function(){
+    var f=queue.shift();
+    if(!f){if(total>1)toast("Ҳамаи файлҳо коркард шуданд · все файлы обработаны: "+total);return;}
+    if(f.size>DOC_MAX){toast("«"+f.name+"» больше 8 МБ — пропущен",true);next();return;}
+    var pos=(total>1?" ("+(total-queue.length)+" из "+total+")":"");
+    toast("Хондани «"+f.name+"»…"+pos);
+    fileToText(f).then(function(text){
+      var r=text?window.AvestoContractParse.parse(text):{found:[],chars:0};
+      var ex=r.no?S.contracts.filter(function(c){return sameNo(c.no,r.no);})[0]:null;
+      if(ex){
+        toast("Шартномаи № "+ex.no+" аллакай ҳаст · такой контракт уже есть — прикладываем файл к нему");
+        S.tab="contracts";S.selCon=ex.id;render();
+        addConDoc(ex,[f],next);
+        return;
+      }
+      var labels={no:"№",date:"сана",supplier:"интиқолдиҳанда",country:"давлат",currency:"асъор",invoice:"маблағ",product:"маҳсулот"};
+      var note;
+      if(text===null)note="<b>«"+esc(f.name)+"»</b>"+pos+": из этого формата текст не читается (старый .doc или картинка). "+
+        "Заполните поля вручную — файл приложится к контракту после сохранения. Совет: сохраните договор как .docx или PDF.";
+      else if(!r.chars)note="<b>«"+esc(f.name)+"»</b>"+pos+": в PDF нет текста — похоже на скан. Заполните поля вручную, файл приложится к контракту.";
+      else note="<b>«"+esc(f.name)+"»</b>"+pos+": из договора взято — "+
+        (r.found.length?r.found.map(function(k){return labels[k];}).join(", "):"ничего")+
+        ". Проверьте поля и допишите недостающее (отмечены *). Файл приложится к контракту после сохранения.";
+      S.tab="contracts";render();
+      editContract(null,{prefill:{no:r.no,date:r.date,supplier:r.supplier,country:r.country,
+        currency:r.currency,invoice:r.invoice,product:r.product},attach:f,note:note,after:next});
+    }).catch(function(e){
+      toast("«"+f.name+"» хонда нашуд: "+(e.message||e),true);
+      next();
+    });
+  };
+  next();
+}
+
 function openImport(){
   document.getElementById("xlsxInput").click();
 }
+function handleFiles(list){
+  var files=[].slice.call(list||[]);
+  if(!files.length)return;
+  var xl=files.filter(function(f){return /\.(xlsx|xlsm|xls)$/i.test(f.name);});
+  var docs=files.filter(function(f){return !/\.(xlsx|xlsm|xls)$/i.test(f.name);});
+  if(xl.length)handleFile(xl[0]);            // Excel — реестр «Мархилаи-2», как раньше
+  else if(docs.length)importContractDocs(docs); // PDF и Word — договоры по одному
+}
 function handleFile(file){
   if(!file)return;
-  /* «Импорт» читает только реестр Excel. Договор в PDF или Word сюда не грузят —
-     раньше это давало «Cannot find Workbook stream». */
-  if(!/\.(xlsx|xlsm|xls)$/i.test(file.name)){
-    // открыт контракт — сразу предлагаем приложить файл к нему
-    var oc=S.tab==="contracts"&&S.selCon?findCon(S.selCon):null;
-    if(oc){addConDoc(oc,[file]);return;}
-    toast("«Импорт» — только реестр Excel (.xlsx). Договор, PDF или Word приложите в карточке контракта: "+
-      "«Ҳуҷҷатҳои шартнома» → «+»",true);
-    return;
-  }
   if(typeof XLSX==="undefined"){toast("Модули хониши Excel бор нашуд · не загрузился модуль чтения Excel",true);return;}
   var fr=new FileReader();
   fr.onerror=function(){toast("Файлро хондан нашуд · не удалось прочитать файл",true);};
