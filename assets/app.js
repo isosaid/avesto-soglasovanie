@@ -326,7 +326,7 @@ function localSave(){
 }
 
 /* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
-var NEED_SERVER=4;   // 4 — документы контракта
+var NEED_SERVER=5;   // 4 — документы контракта, 5 — № т/р договора
 function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
 var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
   "Deploy → Manage deployments → ✏️ → New version → Deploy";
@@ -2770,7 +2770,9 @@ function editRequest(r,preset){
 /* ── № т/р — порядковый номер контракта из реестра Excel (колонка «№»).
    Он хранится в id: строка 1 реестра → «c-01», 22 → «c-22». ── */
 function seqOf(c){
-  var m=/^c-(\d{1,4})$/.exec(String(c&&c.id||""));
+  if(!c)return 0;
+  if(Number(c.seq))return Number(c.seq);          // «№ Договора» из реестра или из карточки
+  var m=/^c-(\d{1,4})$/.exec(String(c.id||""));    // старые записи: номер строки реестра в id
   return m?Number(m[1]):0;
 }
 function conIdFor(n){ return "c-"+(n<10?"0"+n:String(n)); }
@@ -2797,7 +2799,8 @@ function editContract(c,opts){
   if(opts.prefill)for(var pk in opts.prefill){var pv=opts.prefill[pk];if(pv)d[pk]=pv;}
   /* Новый контракт получает следующий порядковый номер (№ т/р), как строки
      реестра Excel: id «c-23». № шартнома — свой, из договора. */
-  if(isNew&&!d.id&&!OFFLINE)d.id=conIdFor(opts.seq&&!conBySeq(opts.seq)?opts.seq:nextSeq());
+  if(isNew&&!d.seq)d.seq=opts.seq&&!conBySeq(opts.seq)?opts.seq:nextSeq();
+  if(!isNew&&!d.seq)d.seq=seqOf(d)||"";
   if(opts.attach&&!d.file)d.file=opts.attach.name;
   var pl=(d.plan&&d.plan.length?d.plan:[{},{},{}]).slice();
   var num=function(id,label,val,hint){
@@ -2810,8 +2813,9 @@ function editContract(c,opts){
     onCancel:opts.after||null,
     body:(opts.note?'<div class="notice">'+opts.note+"</div>":"")+
       '<fieldset class="grp"><legend>Шартнома</legend>'+
-      '<div class="fgrid"><div><label class="f">№ шартнома *</label><input id="cNo" value="'+esc(d.no)+'">'+
-        (seqOf(d)?'<span class="fh">№ т/р (порядковый, как в реестре Excel): <b>'+seqOf(d)+"</b></span>":"")+"</div>"+
+      '<div class="fgrid"><div><label class="f">№ т/р · № договора</label><input id="cSeq" class="num" inputmode="numeric" value="'+
+        esc(d.seq||"")+'"><span class="fh">порядковый, как в реестре Excel; файлы «('+esc(d.seq||"1")+') …» прикладываются сюда</span></div>'+
+      '<div><label class="f">№ шартнома *</label><input id="cNo" value="'+esc(d.no)+'"></div>'+
       '<div><label class="f">Сана</label><input id="cDate" type="date" value="'+esc(d.date)+'"></div>'+
       '<div><label class="f">Объекти дахлдор</label><input id="cObj" value="'+esc(d.object)+'"></div></div>'+
       '<div class="fgrid"><div><label class="f">Интиқолдиҳанда *</label><input id="cSup" value="'+esc(d.supplier)+'"></div>'+
@@ -2935,6 +2939,9 @@ function editContract(c,opts){
       d.date=root.querySelector("#cDate").value;
       d.supplier=root.querySelector("#cSup").value.trim();
       d.country=root.querySelector("#cCty").value.trim();
+      d.seq=Number(root.querySelector("#cSeq").value)||"";
+      var dupSeq=d.seq?conBySeq(d.seq):null;
+      if(dupSeq&&dupSeq.id!==d.id){toast("№ т/р "+d.seq+" уже у контракта № "+dupSeq.no,true);return false;}
       d.object=root.querySelector("#cObj").value.trim();
       d.product=root.querySelector("#cProd").value.trim();
       d.currency=root.querySelector("#cCur").value.trim();
@@ -3108,8 +3115,12 @@ function excelDate(v){
     return d.toISOString().slice(0,10);
   }
   var s=cellText(v);
-  var m=s.match(/(\d{2})[.\/](\d{2})[.\/](\d{4})/);
-  if(m)return m[3]+"-"+m[2]+"-"+m[1];
+  // 10.06.2026, 1.6.2026 и короткий год 31.03.26
+  var m=s.match(/(\d{1,2})[.\/](\d{1,2})[.\/](\d{4}|\d{2})(?!\d)/);
+  if(m){
+    var y=Number(m[3]); if(y<100)y+=2000;
+    return y+"-"+("0"+m[2]).slice(-2)+"-"+("0"+m[1]).slice(-2);
+  }
   if(/^\d{4}-\d{2}-\d{2}/.test(s))return s.slice(0,10);
   return "";
 }
@@ -3196,6 +3207,9 @@ function readSheet(rows,hdr,sheetName){
     cur:findCol(H,"асъор"), invoice:findCol(H,"инвойс")
   };
   if(ci.supplier<0||ci.invoice<0)return null;
+  /* «№ Договора» — порядковый номер договора (не путать с «№ шартнома» и группой «ПО ДОГОВОРАМ») */
+  ci.seq=-1;
+  for(var hi=0;hi<H.length;hi++)if(/№\s*договор|т\/р|№\s*тартиб/i.test(cellText(H[hi]))){ci.seq=hi;break;}
   /* «Курс» встречается и в шапке, и в ряду подзаголовков: первый по счёту —
      курс заявки, последний — курс, по которому деньги реально выделены. */
   var rates=allCols(H,"курс").concat(allCols(sub,"курс")).sort(function(a,b){return a-b;});
@@ -3244,7 +3258,8 @@ function readSheet(rows,hdr,sheetName){
     var rp=payRateCol>-1?cellNum(row[payRateCol]):rate; if(!rp)rp=rate;
     var at=function(col){return col>-1?cellNum(row[col]):0;};
     contracts.push({
-      id:cid, no:cellText(row[ci.no])||"—", date:excelDate(row[ci.date]),
+      id:cid, seq:(ci.seq>-1?cellNum(row[ci.seq]):0)||Number(num)||"",
+      no:cellText(row[ci.no])||"—", date:excelDate(row[ci.date]),
       supplier:sup, country:cellText(row[ci.country]), object:cellText(row[ci.object]),
       product:cellText(row[ci.product]), currency:cellText(row[ci.cur])||"—",
       rate:rate, bank:"", invoice:inv, gtd:"", file:"", payments:[],
@@ -3463,6 +3478,23 @@ function previewImport(p,fname){
   });
 }
 function applyImport(p,mode){
+  /* id контракта держит заявки, оплаты и файлы. Номер строки в Excel может
+     сдвинуться (вставили новый договор сверху) — поэтому известным контрактам
+     оставляем их прежний id, а новым даём такой, которого ещё нет. */
+  var used={};
+  p.contracts.forEach(function(c){
+    var old=S.contracts.filter(function(x){return sameNo(x.no,c.no)&&(!x.supplier||!c.supplier||
+      compKey(x.supplier).slice(0,8)===compKey(c.supplier).slice(0,8));})[0];
+    if(old&&!used[old.id]){c.id=old.id;used[old.id]=1;}
+    else c._new=1;
+  });
+  p.contracts.forEach(function(c){
+    if(!c._new)return;
+    delete c._new;
+    var taken=function(id){return used[id]||S.contracts.some(function(x){return x.id===id;});};
+    if(taken(c.id)){var k=1;while(taken("c-n"+k))k++;c.id="c-n"+k;}
+    used[c.id]=1;
+  });
   var next;
   if(mode==="replace")next=p.contracts.slice();
   else{

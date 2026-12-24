@@ -27,7 +27,7 @@ var COLS = {
   contracts: ['id','no','date','supplier','country','object','product','currency','rate','bank','invoice','gtd','file',
               'reqAmount','reqTjs','allocAmount','allocTjs','req2Rate','req2Amount','req2Tjs',
               'alloc2Rate','alloc2Amount','alloc2Tjs','allocTotal',
-              'plan1Cond','plan1Sum','plan2Cond','plan2Sum','plan3Cond','plan3Sum','code','protocolId','ceh','schedule'],
+              'plan1Cond','plan1Sum','plan2Cond','plan2Sum','plan3Cond','plan3Sum','code','protocolId','ceh','schedule','seq'],
   payments:  ['id','contractId','amount','date','rate','tjs','note','requestId'],
   requests:  ['id','number','date','company','contractId','currency','rate','purpose','purposeShort','submittedAt','paidAt','createdAt','code','tranche','ceh'],
   items:     ['id','requestId','name','unit','qty','price'],
@@ -119,12 +119,23 @@ function json(obj) {
 
 function book() { return SpreadsheetApp.getActiveSpreadsheet(); }
 
+var SHEET_OK = {};   // проверенные за этот запуск листы
 function sheet(key) {
   var sh = book().getSheetByName(SHEETS[key]);
   if (!sh) {
     sh = book().insertSheet(SHEETS[key]);
     sh.getRange(1, 1, 1, COLS[key].length).setValues([COLS[key]]);
     sh.setFrozenRows(1);
+  }
+  /* Новые колонки (contractId в «Ҳуҷҷатҳо», seq в «Шартномаҳо»): лист мог быть
+     создан уже, и в нём не хватает столбцов — тогда чтение падает «за пределами
+     диапазона». Добавляем столбцы и подписываем шапку. */
+  if (!SHEET_OK[key]) {
+    var need = COLS[key].length, have = sh.getMaxColumns();
+    if (have < need) sh.insertColumnsAfter(have, need - have);
+    var head = sh.getRange(1, 1, 1, need).getValues()[0];
+    if (String(head[need - 1]) === '') sh.getRange(1, 1, 1, need).setValues([COLS[key]]);
+    SHEET_OK[key] = true;
   }
   return sh;
 }
@@ -202,7 +213,7 @@ function uid(prefix) {
 
 /* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
    если развёрнут старый (иначе, например, перенос статей молча не работает). */
-var SERVER_VER = 4;
+var SERVER_VER = 5;
 
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
@@ -759,7 +770,8 @@ function contractRow(c) {
     allocAmount: n(c.allocAmount), allocTjs: n(c.allocTjs),
     req2Rate: n(c.req2Rate), req2Amount: n(c.req2Amount), req2Tjs: n(c.req2Tjs),
     alloc2Rate: n(c.alloc2Rate), alloc2Amount: n(c.alloc2Amount), alloc2Tjs: n(c.alloc2Tjs),
-    allocTotal: n(c.allocTotal), code: c.code || '', protocolId: c.protocolId || '', ceh: c.ceh || ''
+    allocTotal: n(c.allocTotal), code: c.code || '', protocolId: c.protocolId || '', ceh: c.ceh || '',
+    seq: n(c.seq) || ''   // № т/р — порядковый номер договора из реестра Excel
   };
   var plan = c.plan || [];
   row.schedule = plan.length ? JSON.stringify(plan.map(function (x) {
