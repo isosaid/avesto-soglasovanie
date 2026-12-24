@@ -326,7 +326,7 @@ function localSave(){
 }
 
 /* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
-var NEED_SERVER=3;
+var NEED_SERVER=4;   // 4 — документы контракта
 function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
 var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
   "Deploy → Manage deployments → ✏️ → New version → Deploy";
@@ -1459,6 +1459,64 @@ function addDoc(r){
   });
 }
 
+/* ── документы контракта: договор, спецификация, допсоглашение — любые файлы ── */
+var CON_DOC_KINDS=["Шартнома · договор","Замима · спецификация","Созишномаи иловагӣ · допсоглашение","Инвойс","Дигар · другое"];
+function conDocsBlock(c){
+  var list=(c.docs||[]).slice().sort(function(a,b){return String(a.addedAt).localeCompare(String(b.addedAt));});
+  return '<section class="docs"><h3>Ҳуҷҷатҳои шартнома · документы контракта'+
+    '<button class="plus" data-act="addcondoc" data-id="'+esc(c.id)+'" title="Замима кардан · приложить файл">+</button></h3>'+
+    (list.length?'<ul class="doclist">'+list.map(function(d){
+      return '<li><span class="kind">'+esc(d.kind||"")+'</span><a href="'+esc(d.url)+'" target="_blank" rel="noopener">'+
+        esc(d.name)+'</a><span class="meta">'+(d.size?nf(d.size/1024,0)+" КБ · ":"")+dRu(d.addedAt)+
+        (d.byName?" · "+esc(d.byName):"")+'</span><button class="x" data-act="deldoc" data-id="'+esc(d.id)+
+        '" title="Нест кардан">×</button></li>';
+    }).join("")+"</ul>"
+    :'<p class="hint">Файл замима нашудааст. Нажмите «+», чтобы приложить договор, спецификацию '+
+     "или допсоглашение — PDF, Word, Excel, скан или фото.</p>")+"</section>";
+}
+function addConDoc(c){
+  if(!API){toast("Бе база замима кардан мумкин нест · без базы вложения недоступны",true);return;}
+  if(serverOld()){toast(OLD_SERVER_MSG,true);return;}
+  modal({
+    title:"Ҳуҷҷати шартнома · № "+(c.no||""),
+    body:'<div><label class="f">Навъ · тип</label><select id="dKind">'+
+      CON_DOC_KINDS.map(function(k){return '<option value="'+esc(k)+'">'+esc(k)+"</option>";}).join("")+
+      "</select></div>"+
+      '<div><label class="f">Файлҳо · можно несколько</label><input type="file" id="dFile" multiple '+
+      'accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.zip,.rar,.txt,.rtf,.odt"></div>'+
+      '<p class="hint">PDF, Word, Excel, скан или фото — до 8 МБ каждый. Файлы ложатся в ту же папку на Диске, '+
+      "что и документы заявок, и открываются по ссылке.</p>",
+    okText:"Замима кардан",
+    onOk:function(root){
+      var files=[].slice.call(root.querySelector("#dFile").files||[]);
+      var kind=root.querySelector("#dKind").value;
+      if(!files.length){toast("Файл интихоб нашуд · файл не выбран",true);return false;}
+      var big=files.filter(function(f){return f.size>DOC_MAX;});
+      if(big.length){toast("Файл калон аст (больше 8 МБ): "+big.map(function(f){return f.name;}).join(", "),true);return false;}
+      S.busy=true;render();
+      var done=0,fail=[];
+      // по одному: Apps Script не любит параллельные записи в лист
+      var next=function(i){
+        if(i>=files.length){
+          S.busy=false;
+          toast(fail.length?"Замима нашуд: "+fail.join(", "):"Замима шуд · приложено файлов: "+done,!!fail.length);
+          reload();return;
+        }
+        var f=files[i],fr=new FileReader();
+        fr.onload=function(){
+          apiPost("uploadDoc",{contractId:c.id,kind:kind,name:f.name,
+            mime:f.type||"application/octet-stream",data:String(fr.result).split(",")[1]||""})
+            .then(function(){done++;next(i+1);})
+            .catch(function(e){fail.push(f.name+" ("+(e.message||"хатогӣ")+")");next(i+1);});
+        };
+        fr.onerror=function(){fail.push(f.name);next(i+1);};
+        fr.readAsDataURL(f);
+      };
+      next(0);
+    }
+  });
+}
+
 function delDoc(id){
   modal({
     title:"Нест кардани ҳуҷҷат",
@@ -2268,6 +2326,7 @@ function conDoc(c){
     money(bal,c.currency)+"</dd></div>"+
     '<div><dt>Эквиваленти сомонӣ</dt><dd class="num">'+nf(paidTjs(c),2)+"</dd></div></dl>"+
     '<div class="bar" style="margin-top:12px;height:9px"><i style="width:'+(inv?Math.min(100,pd/inv*100).toFixed(1):0)+'%"></i></div></section>'+
+    conDocsBlock(c)+
     "<section><h3>Дархостҳои вобаста · связанные заявки</h3>"+
     (linked.length?'<div class="paylist">'+linked.map(function(r){
       var st=derivedStatus(r);
@@ -2431,6 +2490,7 @@ function act(a,id,btn){
   if(a==="addtr"){addTranche(findCon(id));return;}
   if(a==="addpay"){addPayment(findCon(id));return;}
   if(a==="delpay"){delPayment(findCon(id),btn.dataset.pay);return;}
+  if(a==="addcondoc"){var cc=findCon(id);if(cc)addConDoc(cc);return;}
   if(a==="adddoc"){addDoc(r);return;}
   if(a==="deldoc"){delDoc(id);return;}
   if(a==="delcon"){delContract(findCon(id));return;}
@@ -3161,6 +3221,13 @@ function openImport(){
 }
 function handleFile(file){
   if(!file)return;
+  /* «Импорт» читает только реестр Excel. Договор в PDF или Word сюда не грузят —
+     раньше это давало «Cannot find Workbook stream». */
+  if(!/\.(xlsx|xlsm|xls)$/i.test(file.name)){
+    toast("«Импорт» — только реестр Excel (.xlsx). Договор, PDF или Word приложите в карточке контракта: "+
+      "«Ҳуҷҷатҳои шартнома» → «+»",true);
+    return;
+  }
   if(typeof XLSX==="undefined"){toast("Модули хониши Excel бор нашуд · не загрузился модуль чтения Excel",true);return;}
   var fr=new FileReader();
   fr.onerror=function(){toast("Файлро хондан нашуд · не удалось прочитать файл",true);};

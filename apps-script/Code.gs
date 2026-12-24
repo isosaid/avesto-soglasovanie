@@ -44,7 +44,7 @@ var COLS = {
   // протоколы заседания Совета директоров
   protocols: ['id','number','date','company','subject','decisions','fileUrl','fileName','createdAt'],
   // подтверждающие документы заявки (файлы лежат на Диске)
-  docs:      ['id','requestId','kind','name','url','size','addedAt','byName']
+  docs:      ['id','requestId','kind','name','url','size','addedAt','byName','contractId']
 };
 
 /* ─────────────────────────── вход ─────────────────────────── */
@@ -202,7 +202,7 @@ function uid(prefix) {
 
 /* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
    если развёрнут старый (иначе, например, перенос статей молча не работает). */
-var SERVER_VER = 3;
+var SERVER_VER = 4;
 
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
@@ -285,6 +285,12 @@ function bootstrap(withLog) {
     (byReq[d.requestId] = byReq[d.requestId] || []).push(d);
   });
   requests.forEach(function (r) { r.docs = byReq[r.id] || []; });
+  // документы самого контракта (скан договора, спецификация, Word, Excel…)
+  var byCon = {};
+  docs.forEach(function (d) {
+    if (d.contractId) (byCon[d.contractId] = byCon[d.contractId] || []).push(d);
+  });
+  contracts.forEach(function (c) { c.docs = byCon[c.id] || []; });
 
   return {serverVer: SERVER_VER, contracts: contracts, requests: requests, signers: publicSigners,
           budget: budget, protocols: protocols, log: log || undefined, codes: codes, cehs: cehs,
@@ -587,8 +593,8 @@ function docsFolder() {
 
 function uploadDoc(p) {
   var s = auth(p);
-  var reqId = String(p.requestId || '');
-  if (!reqId) throw new Error('Дархост нишон дода нашуд');
+  var reqId = String(p.requestId || ''), conId = String(p.contractId || '');
+  if (!reqId && !conId) throw new Error('Дархост ё шартнома нишон дода нашуд');
   if (!p.data) throw new Error('Файл холӣ аст · файл пустой');
 
   var blob = Utilities.newBlob(
@@ -602,7 +608,7 @@ function uploadDoc(p) {
   } catch (e) { /* домен может запрещать внешний доступ — ссылка останется внутренней */ }
 
   var o = {
-    id: uid('d'), requestId: reqId,
+    id: uid('d'), requestId: reqId, contractId: conId,
     kind: p.kind || 'Дигар',
     name: file.getName(), url: file.getUrl(),
     size: file.getSize(), addedAt: new Date().toISOString(),
