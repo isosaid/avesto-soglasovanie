@@ -442,7 +442,7 @@ function render(){
   if(gate){ view.innerHTML=renderGate(); wireGate(); return; }
   view.innerHTML=(OFFLINE?offlineNotice():(READONLY?readonlyNotice():""))+(S.error?errorNotice():"")+
     (serverOld()&&isAdminMe()?'<div class="notice warn"><b>Code.gs кӯҳна аст · старая версия сервера.</b> '+
-      esc(OLD_SERVER_MSG.split(": ")[1]||"")+". Без этого не работают перенос и удаление статей.</div>":"")+
+      esc(OLD_SERVER_MSG.split(": ")[1]||"")+". Без этого не работают документы контракта (кнопка «+») и перенос статей.</div>":"")+
     (S.tab==="log"?"":filterBar())+
     (S.tab==="budget"?renderBudget():
      S.tab==="protocols"?renderProtocols():
