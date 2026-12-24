@@ -2218,7 +2218,8 @@ function conRow(c,sel){
            done:'<span class="badge approved">Пӯшида</span>',
            part:"",none:""}[state];
   return '<li><button class="row conrow" data-con="'+esc(c.id)+'" aria-current="'+(sel&&sel.id===c.id)+'">'+
-    '<span class="l1"><b>'+esc(c.no||"—")+"</b>"+tag+"<time>"+dRu(c.date)+"</time></span>"+
+    '<span class="l1">'+(seqOf(c)?'<span class="seq" title="№ т/р — как в реестре Excel">'+seqOf(c)+"</span>":"")+
+      "<b>"+esc(c.no||"—")+"</b>"+tag+"<time>"+dRu(c.date)+"</time></span>"+
     '<span class="l2">'+esc(c.supplier||"—")+(c.product?" · "+esc(c.product):"")+"</span>"+
     '<span class="money"><span class="num">'+nf(pd,0)+"</span>"+
     '<span class="sep">/</span><span class="num tot">'+nf(inv,0)+"</span>"+
@@ -2262,7 +2263,7 @@ function conTable(list){
 function conDoc(c){
   var inv=Number(c.invoice)||0,pd=paidSum(c),bal=balance(c);
   var linked=S.requests.filter(function(r){return r.contractId===c.id;});
-  return '<div class="panel doc"><div class="dhead"><div class="t"><h2>Шартномаи № '+esc(c.no||"—")+"</h2>"+
+  return '<div class="panel doc"><div class="dhead"><div class="t"><h2>'+(seqOf(c)?'<span class="seq big">'+seqOf(c)+"</span> ":"")+'Шартномаи № '+esc(c.no||"—")+"</h2>"+
     '<div class="sub">'+esc(c.supplier||"")+" · "+esc(c.country||"")+" · "+dTj(c.date)+"</div></div>"+
     '<span class="badge '+(bal<-0.0001?"rejected":(bal<=0.0001&&inv>0?"approved":"review"))+'">'+
     (bal<-0.0001?"Зиёдпардохт "+nf(-bal,0)+" "+esc(c.currency||"")
@@ -2766,6 +2767,26 @@ function editRequest(r,preset){
 /* opts (необязательно): prefill — поля из разобранного договора,
    attach — файл договора, прикрепляется к контракту после сохранения,
    note — пояснение сверху формы, after — что делать дальше (следующий файл). */
+/* ── № т/р — порядковый номер контракта из реестра Excel (колонка «№»).
+   Он хранится в id: строка 1 реестра → «c-01», 22 → «c-22». ── */
+function seqOf(c){
+  var m=/^c-(\d{1,4})$/.exec(String(c&&c.id||""));
+  return m?Number(m[1]):0;
+}
+function conIdFor(n){ return "c-"+(n<10?"0"+n:String(n)); }
+function conBySeq(n){
+  for(var i=0;i<S.contracts.length;i++)if(seqOf(S.contracts[i])===n)return S.contracts[i];
+  return null;
+}
+function nextSeq(){
+  var max=0; S.contracts.forEach(function(c){max=Math.max(max,seqOf(c));});
+  return max+1;
+}
+/* «(01) Договор…pdf», «01 Договор», «1. Договор», «№3 — …» → 1, 1, 1, 3 */
+function seqFromName(name){
+  var m=/^\s*[(\[]?\s*№?\s*(\d{1,4})\s*[)\].\-_–—\s]/.exec(String(name||""));
+  return m?Number(m[1]):0;
+}
 function editContract(c,opts){
   opts=opts||{};
   var isNew=!c;
@@ -2774,6 +2795,9 @@ function editContract(c,opts){
     product:"",currency:"EUR",rate:10.81,bank:"",invoice:0,gtd:"",file:"",payments:[]
   };
   if(opts.prefill)for(var pk in opts.prefill){var pv=opts.prefill[pk];if(pv)d[pk]=pv;}
+  /* Новый контракт получает следующий порядковый номер (№ т/р), как строки
+     реестра Excel: id «c-23». № шартнома — свой, из договора. */
+  if(isNew&&!d.id&&!OFFLINE)d.id=conIdFor(opts.seq&&!conBySeq(opts.seq)?opts.seq:nextSeq());
   if(opts.attach&&!d.file)d.file=opts.attach.name;
   var pl=(d.plan&&d.plan.length?d.plan:[{},{},{}]).slice();
   var num=function(id,label,val,hint){
@@ -2786,7 +2810,8 @@ function editContract(c,opts){
     onCancel:opts.after||null,
     body:(opts.note?'<div class="notice">'+opts.note+"</div>":"")+
       '<fieldset class="grp"><legend>Шартнома</legend>'+
-      '<div class="fgrid"><div><label class="f">№ шартнома *</label><input id="cNo" value="'+esc(d.no)+'"></div>'+
+      '<div class="fgrid"><div><label class="f">№ шартнома *</label><input id="cNo" value="'+esc(d.no)+'">'+
+        (seqOf(d)?'<span class="fh">№ т/р (порядковый, как в реестре Excel): <b>'+seqOf(d)+"</b></span>":"")+"</div>"+
       '<div><label class="f">Сана</label><input id="cDate" type="date" value="'+esc(d.date)+'"></div>'+
       '<div><label class="f">Объекти дахлдор</label><input id="cObj" value="'+esc(d.object)+'"></div></div>'+
       '<div class="fgrid"><div><label class="f">Интиқолдиҳанда *</label><input id="cSup" value="'+esc(d.supplier)+'"></div>'+
@@ -3330,6 +3355,14 @@ function importContractDocs(files){
     if(f.size>DOC_MAX){toast("«"+f.name+"» больше 8 МБ — пропущен",true);next();return;}
     var pos=(total>1?" ("+(total-queue.length)+" из "+total+")":"");
     toast("Хондани «"+f.name+"»…"+pos);
+    /* «(01) Договор…» — номер строки реестра Excel: прикладываем к этому контракту */
+    var sq=seqFromName(f.name), bySeq=sq?conBySeq(sq):null;
+    if(bySeq){
+      toast("«"+f.name+"» → № т/р "+sq+" · шартномаи № "+bySeq.no);
+      S.tab="contracts";S.selCon=bySeq.id;render();
+      addConDoc(bySeq,[f],next);
+      return;
+    }
     fileToText(f).then(function(text){
       var r=text?window.AvestoContractParse.parse(text):{found:[],chars:0};
       var ex=r.no?S.contracts.filter(function(c){return sameNo(c.no,r.no);})[0]:null;
@@ -3348,7 +3381,7 @@ function importContractDocs(files){
         (r.found.length?r.found.map(function(k){return labels[k];}).join(", "):"ничего")+
         ". Проверьте поля и допишите недостающее (отмечены *). Файл приложится к контракту после сохранения.";
       S.tab="contracts";render();
-      editContract(null,{prefill:{no:r.no,date:r.date,supplier:r.supplier,country:r.country,
+      editContract(null,{seq:sq,prefill:{no:r.no,date:r.date,supplier:r.supplier,country:r.country,
         currency:r.currency,invoice:r.invoice,product:r.product},attach:f,note:note,after:next});
     }).catch(function(e){
       toast("«"+f.name+"» хонда нашуд: "+(e.message||e),true);
@@ -3510,7 +3543,7 @@ function exportRegistry(){
         rest.reduce(function(a,x){return a+amtOf(x);},0)]);
       return head;
     };
-    r[0]=idx+1; r[1]=dOut(c.date); r[2]=c.supplier||""; r[3]=c.country||"";
+    r[0]=seqOf(c)||idx+1; r[1]=dOut(c.date);   // № — как в реестре Excel r[2]=c.supplier||""; r[3]=c.country||"";
     r[4]=String(c.no||""); r[5]=c.object||""; r[6]=c.product||""; r[7]=c.currency||"";
     r[9]=inv; r[10]=n(c.rate);
     r[11]=n(c.reqAmount); r[12]=n(c.reqTjs);
