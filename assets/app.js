@@ -584,6 +584,13 @@ function byDate(a,b){
   if(x===y)return 0; if(!x)return 1; if(!y)return -1;
   return x<y?-1:1;
 }
+/* контракты — по № т/р (1, 2, 3…), без номера — в конце, по дате */
+function bySeq(a,b){
+  var x=seqOf(a),y=seqOf(b);
+  if(x&&y&&x!==y)return x-y;
+  if(x&&!y)return -1; if(y&&!x)return 1;
+  return byDate(a,b);
+}
 function byDateDesc(a,b){
   var x=dayOf(a&&a.date),y=dayOf(b&&b.date);
   if(x===y)return 0; if(!x)return 1; if(!y)return -1;
@@ -2171,7 +2178,7 @@ function editBudget(){
 }
 
 function renderContracts(){
-  var all=S.contracts.slice().sort(byDateDesc);
+  var all=S.contracts.slice().sort(bySeq);
   var list=all.filter(conMatches);
   var curs=[];
   all.forEach(function(c){var k=c.currency||"—";if(curs.indexOf(k)<0)curs.push(k);});
@@ -3546,11 +3553,8 @@ function applyImport(p,mode){
 var XCOL = 43; // A..AO — шапка финотдела, AP..AQ — цех и статья бюджета
 function exportRegistry(){
   if(typeof XLSX==="undefined"){toast("Модули Excel бор нашуд",true);return;}
-  /* по дате контракта, от ранних к поздним; при равной дате — по номеру строки */
-  var list=S.contracts.filter(conInScope).sort(function(a,b){
-    return byDate(a,b)||
-      ((parseInt(String(a.id).replace(/\D/g,""),10)||0)-(parseInt(String(b.id).replace(/\D/g,""),10)||0));
-  });
+  /* по № т/р, как в реестре финотдела; без номера — в конце, по дате */
+  var list=S.contracts.filter(conInScope).sort(bySeq);
   var A=function(){var r=[];for(var i=0;i<XCOL;i++)r.push(null);return r;};
   var rows=[A(),A(),A(),A(),A(),A()];
   rows[1][0]="Мархилаи -2 - ЗАЯВКИ на выделение ДС на "+dRu(new Date().toISOString());
