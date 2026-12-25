@@ -2630,7 +2630,7 @@ function editRequest(r,preset){
         return '<option value="'+c.code+'"'+(String(d.code||"")===c.code?" selected":"")+">"+
           c.code+" — "+esc(c.name)+"</option>";
       }).join("")+'</select><p class="hint codehint" id="codeHint"></p></div>'+
-      '<div class="fgrid"><div><label class="f">Асъор</label><input id="fCur" value="'+esc(d.currency)+'"></div>'+
+      '<div class="fgrid"><div><label class="f">Асъор</label>'+curSelect("fCur",d.currency)+'</div>'+
       '<div><label class="f">Курс, сомонӣ</label><input id="fRate" class="num" value="'+esc(d.rate)+'"></div></div>'+
       '<div><label class="f">Асос · обоснование</label><textarea id="fPurp">'+esc(d.purpose)+"</textarea></div>"+
       '<div><label class="f">Матни бланк (пас аз «хоҳиш менамоем, ки …»)</label>'+
@@ -2639,6 +2639,7 @@ function editRequest(r,preset){
       '<button class="btn sm" id="addItem" style="margin-top:8px">+ Сатр</button></div>',
     okText:"Нигоҳ доштан",
     onOpen:function(root){
+      wireCur(root,"fCur","fRate");
       /* Статья бюджета обычно известна по контракту — подставляем её сами,
          чтобы заявителю не пришлось угадывать код. */
       var selCon=root.querySelector("#fCon"),
@@ -2789,6 +2790,32 @@ function seqFromName(name){
   var m=/^\s*[(\[]?\s*№?\s*(\d{1,4})\s*[)\].\-_–—\s]/.exec(String(name||""));
   return m?Number(m[1]):0;
 }
+/* ── валюты: один список для контракта и заявки ──
+   «СОМ» — как в реестре финотдела; TJS, сомони, сомонӣ приводим к нему. */
+var CURRENCIES=[["USD","USD · доллар"],["EUR","EUR · евро"],["СОМ","СОМ · сомонӣ"],["CNY","CNY · юань"],["RUB","RUB · рубль"]];
+function normCur(v){
+  var s=String(v||"").trim().toUpperCase();
+  if(/^(TJS|СОМ|СОМОНИ|СОМОНӢ|SOM|SOMONI)$/.test(s))return "СОМ";
+  if(/^(RMB|CNY|ЮАНЬ)$/.test(s))return "CNY";
+  if(/^(RUR|RUB|РУБ|РУБЛЬ)$/.test(s))return "RUB";
+  if(/^(\$|ДОЛЛАР)$/.test(s))return "USD";
+  if(/^(€|ЕВРО)$/.test(s))return "EUR";
+  return s;
+}
+function curSelect(id,cur){
+  var v=normCur(cur),has=false;
+  var opts=CURRENCIES.map(function(c){if(c[0]===v)has=true;
+    return '<option value="'+c[0]+'"'+(c[0]===v?" selected":"")+">"+esc(c[1])+"</option>";}).join("");
+  // редкая валюта из старых записей не теряется
+  if(v&&!has&&v!=="—")opts='<option value="'+esc(v)+'" selected>'+esc(v)+"</option>"+opts;
+  if(!v||v==="—")opts='<option value="" selected>— интихоб кунед —</option>'+opts;
+  return '<select id="'+id+'">'+opts+"</select>";
+}
+/* сомонӣ → курс 1, при смене обратно курс не трогаем */
+function wireCur(root,curId,rateId){
+  var sel=root.querySelector("#"+curId),rate=rateId&&root.querySelector("#"+rateId);
+  if(sel&&rate)sel.addEventListener("change",function(){if(sel.value==="СОМ")rate.value="1";});
+}
 function editContract(c,opts){
   opts=opts||{};
   var isNew=!c;
@@ -2823,7 +2850,7 @@ function editContract(c,opts){
       '<div><label class="f">Маҳсулот</label><input id="cProd" value="'+esc(d.product)+'"></div></fieldset>'+
 
       '<fieldset class="grp"><legend>Маблағ ва курс</legend><div class="fgrid">'+
-      '<div><label class="f">Асъор</label><input id="cCur" value="'+esc(d.currency)+'" placeholder="EUR / USD / СОМ"></div>'+
+      '<div><label class="f">Асъор</label>'+curSelect("cCur",d.currency)+'</div>'+
       num("cRate","Курси ҳисобӣ",d.rate,"курс заявки")+
       num("cInv","Маблағи ИНВОЙС *",d.invoice)+
       "</div></fieldset>"+
@@ -2865,6 +2892,7 @@ function editContract(c,opts){
       '" placeholder="контракт.pdf"></div></div></fieldset>',
     okText:"Нигоҳ доштан",
     onOpen:function(root){
+      wireCur(root,"cCur","cRate");
       function recalc(){
         var inv=Number(root.querySelector("#cInv").value)||0;
         var s=0,ins=root.querySelectorAll("#trList .ts");
