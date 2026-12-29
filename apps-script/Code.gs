@@ -92,6 +92,7 @@ function doPost(e) {
       case 'deleteProtocol':out = deleteProtocol(p); break;
       case 'uploadDoc':     out = uploadDoc(p); break;
       case 'deleteDoc':     out = deleteDoc(p); break;
+      case 'linkRequests':  out = linkRequests(p); break;
       case 'getLog':
         if (!who.key || !isAdmin(findSigner('key', who.key)))
           throw new Error('Журнал танҳо барои маъмур · журнал доступен только администратору');
@@ -213,7 +214,7 @@ function uid(prefix) {
 
 /* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
    если развёрнут старый (иначе, например, перенос статей молча не работает). */
-var SERVER_VER = 5;
+var SERVER_VER = 6;
 
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
@@ -416,6 +417,11 @@ function describeAction(action, p) {
       case 'uploadDoc':
         r = findRequest(p.requestId) || {};
         return {object: 'Дархост № ' + (r.number || p.requestId), details: (p.kind || '') + ': ' + (p.name || '')};
+      case 'linkRequests':
+        x = readAll('contracts').filter(function (k) { return String(k.id) === String(p.contractId); })[0] || {};
+        return {object: 'Шартнома № ' + (x.no || p.contractId),
+                details: 'дархостҳо: ' + (p.requestIds || []).map(function (id) {
+                  var q = findRequest(id); return q ? q.number : id; }).join(', ')};
       case 'deleteDoc':
         x = readAll('docs').filter(function (k) { return String(k.id) === String(p.docId); })[0] || {};
         r = findRequest(x.requestId) || {};
@@ -823,6 +829,23 @@ function saveRequest(p) {
                      qty: Number(it.qty) || 0, price: Number(it.price) || 0});
   });
   return {id: r.id};
+}
+
+/* Какие дархосты относятся к контракту — выбирают в форме контракта.
+   Меняется только привязка (contractId); визы и суммы заявок не трогаем. */
+function linkRequests(p) {
+  auth(p);
+  var cid = String(p.contractId || '');
+  if (!cid) throw new Error('Шартнома нишон дода нашуд');
+  var want = {};
+  (p.requestIds || []).forEach(function (id) { want[String(id)] = true; });
+  var changed = 0;
+  readAll('requests').forEach(function (r) {
+    var has = String(r.contractId) === cid, w = !!want[String(r.id)];
+    if (w && !has) { r.contractId = cid; upsert('requests', r); changed++; }
+    else if (!w && has) { r.contractId = ''; upsert('requests', r); changed++; }
+  });
+  return {changed: changed};
 }
 
 function findRequest(id) {

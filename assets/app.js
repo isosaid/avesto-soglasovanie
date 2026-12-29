@@ -326,7 +326,7 @@ function localSave(){
 }
 
 /* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
-var NEED_SERVER=5;   // 4 — документы контракта, 5 — № т/р договора
+var NEED_SERVER=6;   // 4 — документы контракта, 5 — № т/р договора, 6 — выбор дархостов в контракте
 function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
 var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
   "Deploy → Manage deployments → ✏️ → New version → Deploy";
@@ -373,7 +373,13 @@ function send(action,payload,okMsg){
 /* Без базы (демонстрация) те же действия записываются в этот браузер. */
 function localDo(action,payload,okMsg){
   var r=payload&&payload.requestId?findReq(payload.requestId):null;
-  if(action==="decide"){
+  if(action==="linkRequests"){
+    var want={};(payload.requestIds||[]).forEach(function(id){want[id]=1;});
+    S.requests.forEach(function(q){
+      if(want[q.id])q.contractId=payload.contractId;
+      else if(q.contractId===payload.contractId)q.contractId="";
+    });
+  }else if(action==="decide"){
     if(!r||!S.me)return Promise.reject(new Error("Дархост ёфт нашуд"));
     var who=signerBy(S.me)||{name:""};
     r.approvals=r.approvals||{};
@@ -2913,10 +2919,10 @@ function editContract(c,opts){
 
       /* Заявка ва тақсим — не вводится руками: берётся из дархостов контракта */
       '<fieldset class="grp"><legend>Заявка ва тақсим · из дархостов</legend>'+
-      (isNew?'<p class="hint">Заявки по контракту создаются на вкладке «Дархостҳо» — их номер, дата и сумма '+
-        "появятся здесь сами.</p>"
-      :(conReqTable(d)||'<p class="hint">Дархостов по этому контракту ещё нет. Создайте заявку на вкладке «Дархостҳо» — '+
-        "номер, дата и сумма появятся здесь сами.</p>"))+"</fieldset>"+
+      '<div id="reqPick"></div>'+
+      '<button class="btn sm" type="button" id="reqAdd">+ Дархост</button>'+
+      '<p class="hint" style="margin-top:8px">Выберите заявки этого контракта из списка — номер, дата и сумма '+
+      "подставятся сами. Новая заявка создаётся на вкладке «Дархостҳо».</p></fieldset>"+
 
       '<fieldset class="grp"><legend>Графики пардохт</legend>'+
       '<div class="splitbar"><span>Маблағи шартномаро ба</span>'+
@@ -2948,6 +2954,41 @@ function editContract(c,opts){
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       wireCur(root,"cCur","cRate");
+      /* выбор дархостов: строки с выпадающим списком всех заявок */
+      var pick=(d.id?S.requests.filter(function(r){return r.contractId===d.id;}).sort(byDate)
+        .map(function(r){return r.id;}):[]);
+      var reqLabel=function(r){
+        var c2=findCon(r.contractId);
+        return (r.number||"—")+" · "+dRu(r.date)+" · "+nf(reqTotalCur(r),2)+" "+(r.currency||"")+
+          " · "+STATUS[derivedStatus(r)].short+(c2&&c2.id!==d.id?" · сейчас: № "+(c2.no||""):"");
+      };
+      var drawPick=function(){
+        var box=root.querySelector("#reqPick");
+        var all=S.requests.slice().sort(byDateDesc);
+        var tc=0,tt=0;
+        box.innerHTML=pick.map(function(id,i){
+          var r=findReq(id);
+          if(r){tc+=reqTotalCur(r);tt+=reqTotalTjs(r);}
+          return '<div class="trrow reqrow"><span class="trn">'+(i+1)+'</span><select data-i="'+i+'">'+
+            '<option value="">— дархостро интихоб кунед · выберите заявку —</option>'+
+            all.map(function(q){
+              var taken=pick.indexOf(q.id)>-1&&q.id!==id;
+              return taken?"":'<option value="'+esc(q.id)+'"'+(q.id===id?" selected":"")+">"+esc(reqLabel(q))+"</option>";
+            }).join("")+"</select>"+
+            '<span class="num r">'+(r?nf(reqTotalCur(r),2):"")+'</span><button type="button" class="x" data-del="'+i+
+            '" title="Хориҷ кардан · убрать">×</button></div>';
+        }).join("")+(pick.length?'<p class="hint">Ҳамагӣ: <b class="num">'+nf(tc,2)+"</b> · сомонӣ <b class=\"num\">"+
+          nf(tt,2)+"</b></p>":"");
+        [].forEach.call(box.querySelectorAll("select"),function(sl){
+          sl.onchange=function(){pick[Number(sl.dataset.i)]=sl.value;drawPick();};
+        });
+        [].forEach.call(box.querySelectorAll("[data-del]"),function(b){
+          b.onclick=function(){pick.splice(Number(b.dataset.del),1);drawPick();};
+        });
+      };
+      root.querySelector("#reqAdd").onclick=function(){pick.push("");drawPick();};
+      root._pick=function(){return pick.filter(Boolean);};
+      drawPick();
       function recalc(){
         var inv=Number(root.querySelector("#cInv").value)||0;
         var s=0,ins=root.querySelectorAll("#trList .ts");
@@ -3049,8 +3090,15 @@ function editContract(c,opts){
         if(i>=0)S.contracts[i]=d; else S.contracts.push(d);
         S.selCon=d.id;localSave();render();toast("Сабт шуд");return;
       }
+      var picks=root._pick?root._pick():[];
+      var before=d.id?S.requests.filter(function(r){return r.contractId===d.id;}).map(function(r){return r.id;}).sort().join(","):"";
+      var linkChanged=picks.slice().sort().join(",")!==before;
+      if(linkChanged&&API&&serverOld()){toast(OLD_SERVER_MSG,true);return false;}
       send("saveContract",{contract:d},isNew?"Шартнома сохта шуд":"Сабт шуд").then(function(res){
         if(res&&res.id)S.selCon=res.id; render();
+        // привязка выбранных дархостов к контракту
+        if(linkChanged&&res&&res.id)send("linkRequests",{contractId:res.id,requestIds:picks},
+          "Дархостҳо пайваст шуданд · заявки привязаны: "+picks.length);
         if(opts.attach&&res&&res.id){
           uploadConFile(res.id,opts.attach,"Шартнома · договор").then(function(){
             toast("Шартнома сохта шуд, файл замима шуд · «"+opts.attach.name+"»");
