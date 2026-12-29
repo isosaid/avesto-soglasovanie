@@ -326,7 +326,8 @@ function localSave(){
 }
 
 /* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
-var NEED_SERVER=6;   // 4 — документы контракта, 5 — № т/р договора, 6 — выбор дархостов в контракте
+var NEED_SERVER=7;   // 7 — дополнительные блоки «Иловагӣ»
+var NEED_SERVER_OLD=6;   // 4 — документы контракта, 5 — № т/р договора, 6 — выбор дархостов в контракте
 function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
 var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
   "Deploy → Manage deployments → ✏️ → New version → Deploy";
@@ -652,6 +653,7 @@ function conInScope(c){
   if(S.comp!=="all"&&reqs.length&&!reqs.some(function(r){return inScope(r.company);}))return false;
   if(S.ceh==="all")return true;
   if(String(c.ceh||"")===S.ceh)return true;
+  if((c.extra||[]).some(function(x){return String(x.ceh||"")===S.ceh;}))return true;
   return reqs.some(function(r){return String(r.ceh||"")===S.ceh;});
 }
 
@@ -2295,6 +2297,14 @@ function conDoc(c){
     '<div><dt>Маблағи ИНВОЙС</dt><dd class="num">'+money(inv,c.currency)+"</dd></div>"+
     "<div><dt>ГТД</dt><dd>"+esc(c.gtd||"—")+"</dd></div>"+
     (c.file?"<div><dt>Файли шартнома</dt><dd>"+esc(c.file)+"</dd></div>":"")+"</dl></section>"+
+    (c.extra||[]).map(function(x,i){
+      var pr=findProto(x.protocolId),kv=function(t,v){return v?"<div><dt>"+t+"</dt><dd>"+v+"</dd></div>":"";};
+      return "<section><h3>Иловагӣ "+(i+2)+'</h3><dl class="kv">'+
+        kv("Сех · цех",esc(x.ceh))+kv("Протокол",pr?"№ "+esc(pr.number)+" · "+dRu(pr.date):"")+
+        kv("Рамзи буҷет",x.code?'<span class="mono">'+esc(x.code)+"</span> · "+esc(codeName(x.code)):"")+
+        kv("Бонки пардохткунанда",esc(x.bank))+kv("ГТД",esc(x.gtd))+kv("Файли шартнома",esc(x.file))+
+        "</dl></section>";
+    }).join("")+
     (function(){
       var n=function(x){return Number(x)||0;};
       // есть дархосты — показываем их: номер, дата, сумма
@@ -2878,6 +2888,23 @@ function conReqTable(c){
     }).join("")+'</tbody><tfoot><tr><td colspan=2>Ҳамагӣ</td><td class="r num">'+nf(tc,2)+
     '</td><td class="r num">'+nf(tt,2)+"</td><td></td></tr></tfoot></table></div>";
 }
+/* поля блока «Иловагӣ» без id — для дополнительных блоков */
+function extraFields(x){
+  return '<div class="fgrid">'+
+    '<div><label class="f">Сех · цех</label><select data-k="ceh">'+cehOptions(x.ceh)+"</select></div>"+
+    '<div><label class="f">Протокол</label><select data-k="protocolId"><option value="">— бе протокол —</option>'+
+    (S.protocols||[]).map(function(p){
+      return '<option value="'+esc(p.id)+'"'+(String(x.protocolId||"")===p.id?" selected":"")+">№ "+esc(p.number)+" · "+dRu(p.date)+"</option>";
+    }).join("")+"</select></div>"+
+    '<div><label class="f">Рамзи буҷет · статья</label><select data-k="code"><option value="">— бе рамз —</option>'+
+    BUDGET_CODES.map(function(c){
+      return '<option value="'+c.code+'"'+(String(x.code||"")===c.code?" selected":"")+">"+c.code+" — "+esc(c.name)+"</option>";
+    }).join("")+"</select></div>"+
+    '<div><label class="f">Бонки пардохткунанда</label><input data-k="bank" value="'+esc(x.bank||"")+'"></div>'+
+    '<div><label class="f">ГТД</label><input data-k="gtd" value="'+esc(x.gtd||"")+'"></div>'+
+    '<div><label class="f">Файли шартнома</label><input data-k="file" value="'+esc(x.file||"")+'" placeholder="контракт.pdf"></div>'+
+    "</div>";
+}
 function editContract(c,opts){
   opts=opts||{};
   var isNew=!c;
@@ -2950,7 +2977,10 @@ function editContract(c,opts){
       '<div><label class="f">Бонки пардохткунанда</label><input id="cBank" value="'+esc(d.bank)+'"></div>'+
       '<div><label class="f">ГТД</label><input id="cGtd" value="'+esc(d.gtd)+'"></div>'+
       '<div><label class="f">Файли шартнома</label><input id="cFile" value="'+esc(d.file||"")+
-      '" placeholder="контракт.pdf"></div></div></fieldset>',
+      '" placeholder="контракт.pdf"></div></div></fieldset>'+
+      /* ещё блоки «Иловагӣ» — те же 6 полей ещё раз (другой цех, статья, ГТД…) */
+      '<div id="extraSets"></div>'+
+      '<button class="btn sm" type="button" id="extraAdd">+ Иловагӣ · ещё блок</button>',
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       wireCur(root,"cCur","cRate");
@@ -3061,6 +3091,30 @@ function editContract(c,opts){
       };
       root.querySelector("#cInv").oninput=recalc;
       drawTr();
+      var ex=(d.extra||[]).map(function(x){return Object.assign({},x);});
+      var drawEx=function(){
+        var box=root.querySelector("#extraSets");
+        box.innerHTML=ex.map(function(x,i){
+          return '<fieldset class="grp exset" data-i="'+i+'"><legend>Иловагӣ '+(i+2)+
+            ' <button type="button" class="x" data-exdel="'+i+'" title="Нест кардан · убрать блок">×</button></legend>'+
+            extraFields(x)+"</fieldset>";
+        }).join("");
+        [].forEach.call(box.querySelectorAll("[data-exdel]"),function(b){
+          b.onclick=function(){readEx();ex.splice(Number(b.dataset.exdel),1);drawEx();};
+        });
+      };
+      var readEx=function(){
+        [].forEach.call(root.querySelectorAll("#extraSets .exset"),function(fs){
+          var x=ex[Number(fs.dataset.i)],g=function(k){return fs.querySelector('[data-k="'+k+'"]').value.trim();};
+          x.ceh=g("ceh");x.protocolId=g("protocolId");x.code=g("code");x.bank=g("bank");x.gtd=g("gtd");x.file=g("file");
+        });
+      };
+      root.querySelector("#extraAdd").onclick=function(){
+        if(API&&serverOld()){toast(OLD_SERVER_MSG,true);return;}
+        readEx();ex.push({});drawEx();
+      };
+      root._extra=function(){readEx();return ex.filter(function(x){return x.ceh||x.protocolId||x.code||x.bank||x.gtd||x.file;});};
+      drawEx();
     },
     onOk:function(root){
       d.no=root.querySelector("#cNo").value.trim();
@@ -3081,6 +3135,7 @@ function editContract(c,opts){
       d.bank=root.querySelector("#cBank").value.trim();
       d.gtd=root.querySelector("#cGtd").value.trim();
       d.file=root.querySelector("#cFile").value.trim();
+      if(root._extra)d.extra=root._extra();
       // reqAmount, allocAmount… (цифры старого реестра) не трогаем — они хранятся как были
       d.plan=[];
       var trs=root.querySelectorAll("#trList .trrow");

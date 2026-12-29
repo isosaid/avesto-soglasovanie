@@ -458,3 +458,8 @@ table.trgrid td .btn.sm{padding:3px 9px}
 /* выбор дархостов в форме контракта */
 .trrow.reqrow{grid-template-columns:22px minmax(0,1fr) 120px 26px;margin-bottom:6px}
 .trrow.reqrow .num{font-size:12.5px;text-align:right}
+
+/* дополнительные блоки «Иловагӣ» */
+fieldset.exset{margin-top:12px}
+fieldset.exset legend .x{border:0;background:none;color:var(--no);font-size:16px;cursor:pointer;padding:0 4px}
+#extraAdd{margin-top:10px}

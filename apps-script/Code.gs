@@ -27,7 +27,7 @@ var COLS = {
   contracts: ['id','no','date','supplier','country','object','product','currency','rate','bank','invoice','gtd','file',
               'reqAmount','reqTjs','allocAmount','allocTjs','req2Rate','req2Amount','req2Tjs',
               'alloc2Rate','alloc2Amount','alloc2Tjs','allocTotal',
-              'plan1Cond','plan1Sum','plan2Cond','plan2Sum','plan3Cond','plan3Sum','code','protocolId','ceh','schedule','seq'],
+              'plan1Cond','plan1Sum','plan2Cond','plan2Sum','plan3Cond','plan3Sum','code','protocolId','ceh','schedule','seq','extra'],
   payments:  ['id','contractId','amount','date','rate','tjs','note','requestId'],
   requests:  ['id','number','date','company','contractId','currency','rate','purpose','purposeShort','submittedAt','paidAt','createdAt','code','tranche','ceh'],
   items:     ['id','requestId','name','unit','qty','price'],
@@ -214,7 +214,7 @@ function uid(prefix) {
 
 /* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
    если развёрнут старый (иначе, например, перенос статей молча не работает). */
-var SERVER_VER = 6;
+var SERVER_VER = 7;
 
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
@@ -248,6 +248,7 @@ function bootstrap(withLog) {
       return {cond: c['plan' + i + 'Cond'] || '', amount: Number(c['plan' + i + 'Sum']) || 0};
     })).filter(function (x) { return x.cond || Number(x.amount); });
     delete c.schedule;
+    try { c.extra = c.extra ? JSON.parse(c.extra) : []; } catch (e) { c.extra = []; }
     c.payments = payments.filter(function (p) { return String(p.contractId) === String(c.id); })
       .map(function (p) {
         return {id: p.id, amount: Number(p.amount) || 0, date: p.date, rate: Number(p.rate) || 0,
@@ -777,7 +778,12 @@ function contractRow(c) {
     req2Rate: n(c.req2Rate), req2Amount: n(c.req2Amount), req2Tjs: n(c.req2Tjs),
     alloc2Rate: n(c.alloc2Rate), alloc2Amount: n(c.alloc2Amount), alloc2Tjs: n(c.alloc2Tjs),
     allocTotal: n(c.allocTotal), code: c.code || '', protocolId: c.protocolId || '', ceh: c.ceh || '',
-    seq: n(c.seq) || ''   // № т/р — порядковый номер договора из реестра Excel
+    seq: n(c.seq) || '',  // № т/р — порядковый номер договора из реестра Excel
+    // дополнительные блоки «Иловагӣ»: цех, протокол, статья, банк, ГТД, файл
+    extra: JSON.stringify((c.extra || []).map(function (x) {
+      return {ceh: String(x.ceh || ''), protocolId: String(x.protocolId || ''), code: String(x.code || ''),
+              bank: String(x.bank || ''), gtd: String(x.gtd || ''), file: String(x.file || '')};
+    }).filter(function (x) { return x.ceh || x.protocolId || x.code || x.bank || x.gtd || x.file; }))
   };
   var plan = c.plan || [];
   row.schedule = plan.length ? JSON.stringify(plan.map(function (x) {
