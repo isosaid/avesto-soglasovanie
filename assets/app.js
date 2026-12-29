@@ -2291,9 +2291,17 @@ function conDoc(c){
     (c.file?"<div><dt>Файли шартнома</dt><dd>"+esc(c.file)+"</dd></div>":"")+"</dl></section>"+
     (function(){
       var n=function(x){return Number(x)||0;};
+      // есть дархосты — показываем их: номер, дата, сумма
+      var tbl=conReqTable(c);
+      if(tbl){
+        var A=conAlloc(c);
+        return "<section><h3>Заявка ва тақсим · из дархостов</h3>"+tbl+
+          '<p class="hint" style="margin-top:8px">Ҷудошуда (утверждено и оплачено): <b class="num">'+
+          nf(A.total,2)+" "+esc(c.currency||"")+"</b></p></section>";
+      }
       var hasReq=n(c.reqAmount)||n(c.allocAmount)||n(c.req2Amount)||n(c.alloc2Amount)||n(c.allocTotal);
       if(!hasReq)return "";
-      return "<section><h3>Заявка ва тақсим · заявка и выделение</h3>"+
+      return "<section><h3>Заявка ва тақсим · из реестра Excel</h3>"+
         '<dl class="kv">'+
         (n(c.reqAmount)?"<div><dt>Заявка аз рӯи шартнома</dt><dd class=\"num\">"+nf(c.reqAmount,0)+" "+esc(c.currency||"")+"</dd></div>":"")+
         (n(c.allocAmount)?"<div><dt>Ҷудошуда</dt><dd class=\"num\">"+nf(c.allocAmount,0)+" "+esc(c.currency||"")+"</dd></div>":"")+
@@ -2823,6 +2831,47 @@ function wireCur(root,curId,rateId){
   var sel=root.querySelector("#"+curId),rate=rateId&&root.querySelector("#"+rateId);
   if(sel&&rate)sel.addEventListener("change",function(){if(sel.value==="СОМ")rate.value="1";});
 }
+/* ── «Заявка ва тақсим» из дархостов контракта ──
+   Заявка — каждая поданная заявка, выделено — утверждённые и оплаченные.
+   Первая заявка — колонки «Заявка / Выделено» реестра, вторая и следующие —
+   «Заявка-2 / Выделено-2». Если заявок в системе нет — старые цифры реестра. */
+function conRequests(c){
+  return S.requests.filter(function(r){return r.contractId===c.id&&derivedStatus(r)!=="draft";})
+    .sort(byDate);
+}
+function conAlloc(c){
+  var n=function(x){return Number(x)||0;};
+  var rs=conRequests(c);
+  if(!rs.length)return {fromReq:false,
+    req1:n(c.reqAmount),req1Tjs:n(c.reqTjs),alloc1:n(c.allocAmount),alloc1Tjs:n(c.allocTjs),
+    req2Rate:n(c.req2Rate),req2:n(c.req2Amount),req2Tjs:n(c.req2Tjs),
+    alloc2Rate:n(c.alloc2Rate),alloc2:n(c.alloc2Amount),alloc2Tjs:n(c.alloc2Tjs),total:n(c.allocTotal)};
+  var ok=function(r){var st=derivedStatus(r);return st==="approved"||st==="paid";};
+  var a={fromReq:true,req1:0,req1Tjs:0,alloc1:0,alloc1Tjs:0,req2Rate:0,req2:0,req2Tjs:0,
+    alloc2Rate:0,alloc2:0,alloc2Tjs:0,total:0};
+  rs.forEach(function(r,i){
+    var cur=reqTotalCur(r),tjs=reqTotalTjs(r),k=i===0?"1":"2";
+    a["req"+k]+=cur; a["req"+k+"Tjs"]+=tjs;
+    if(i>0&&!a.req2Rate)a.req2Rate=n(r.rate);
+    if(ok(r)){a["alloc"+k]+=cur;a["alloc"+k+"Tjs"]+=tjs;a.total+=cur;
+      if(i>0&&!a.alloc2Rate)a.alloc2Rate=n(r.rate);}
+  });
+  return a;
+}
+function conReqTable(c){
+  var rs=conRequests(c);
+  if(!rs.length)return "";
+  var tc=0,tt=0;
+  return '<div class="tablescroll"><table class="grid trgrid"><thead><tr><th>Рақам · номер</th><th>Сана</th>'+
+    '<th class=r>Маблағ ('+esc(c.currency||"")+')</th><th class=r>Сомонӣ</th><th>Ҳолат</th></tr></thead><tbody>'+
+    rs.map(function(r){
+      var cur=reqTotalCur(r),tjs=reqTotalTjs(r),st=STATUS[derivedStatus(r)];
+      tc+=cur; tt+=tjs;
+      return '<tr><td class="mono">'+esc(r.number||"—")+"</td><td>"+dRu(r.date)+'</td><td class="r num">'+nf(cur,2)+
+        '</td><td class="r num">'+nf(tjs,2)+'</td><td><span class="badge '+st.cls+'">'+esc(st.short)+"</span></td></tr>";
+    }).join("")+'</tbody><tfoot><tr><td colspan=2>Ҳамагӣ</td><td class="r num">'+nf(tc,2)+
+    '</td><td class="r num">'+nf(tt,2)+"</td><td></td></tr></tfoot></table></div>";
+}
 function editContract(c,opts){
   opts=opts||{};
   var isNew=!c;
@@ -2862,13 +2911,12 @@ function editContract(c,opts){
       num("cInv","Маблағи ИНВОЙС *",d.invoice)+
       "</div></fieldset>"+
 
-      '<fieldset class="grp"><legend>Заявка ва тақсим</legend><div class="fgrid">'+
-      num("cReqA","Заявка (валюта)",d.reqAmount)+num("cAllA","Ҷудошуда (валюта)",d.allocAmount)+
-      "</div><div class=\"fgrid\">"+
-      num("cR2R","Заявка-2: курс",d.req2Rate)+num("cR2A","Заявка-2 (валюта)",d.req2Amount)+
-      num("cA2R","Ҷудошуда-2: курс",d.alloc2Rate,"по нему считается сомони")+
-      num("cA2A","Ҷудошуда-2 (валюта)",d.alloc2Amount)+
-      "</div>"+num("cAllT","Ҳамагӣ ҷудошуда",d.allocTotal)+"</fieldset>"+
+      /* Заявка ва тақсим — не вводится руками: берётся из дархостов контракта */
+      '<fieldset class="grp"><legend>Заявка ва тақсим · из дархостов</legend>'+
+      (isNew?'<p class="hint">Заявки по контракту создаются на вкладке «Дархостҳо» — их номер, дата и сумма '+
+        "появятся здесь сами.</p>"
+      :(conReqTable(d)||'<p class="hint">Дархостов по этому контракту ещё нет. Создайте заявку на вкладке «Дархостҳо» — '+
+        "номер, дата и сумма появятся здесь сами.</p>"))+"</fieldset>"+
 
       '<fieldset class="grp"><legend>Графики пардохт</legend>'+
       '<div class="splitbar"><span>Маблағи шартномаро ба</span>'+
@@ -2985,11 +3033,7 @@ function editContract(c,opts){
       d.bank=root.querySelector("#cBank").value.trim();
       d.gtd=root.querySelector("#cGtd").value.trim();
       d.file=root.querySelector("#cFile").value.trim();
-      var g=function(id){return Number(root.querySelector("#"+id).value)||0;};
-      d.reqAmount=g("cReqA"); d.allocAmount=g("cAllA");
-      d.req2Rate=g("cR2R");  d.req2Amount=g("cR2A");
-      d.alloc2Rate=g("cA2R"); d.alloc2Amount=g("cA2A");
-      d.allocTotal=g("cAllT");
+      // reqAmount, allocAmount… (цифры старого реестра) не трогаем — они хранятся как были
       d.plan=[];
       var trs=root.querySelectorAll("#trList .trrow");
       for(var ti=0;ti<trs.length;ti++){
@@ -3607,16 +3651,18 @@ function exportRegistry(){
         rest.reduce(function(a,x){return a+amtOf(x);},0)]);
       return head;
     };
-    r[0]=seqOf(c)||idx+1; r[1]=dOut(c.date);   // № — как в реестре Excel r[2]=c.supplier||""; r[3]=c.country||"";
+    // № — как в реестре Excel (№ т/р)
+    r[0]=seqOf(c)||idx+1; r[1]=dOut(c.date); r[2]=c.supplier||""; r[3]=c.country||"";
     r[4]=String(c.no||""); r[5]=c.object||""; r[6]=c.product||""; r[7]=c.currency||"";
     r[9]=inv; r[10]=n(c.rate);
-    r[11]=n(c.reqAmount); r[12]=n(c.reqTjs);
-    r[13]=n(c.allocAmount); r[14]=n(c.allocTjs);
-    r[15]=n(c.reqAmount)-n(c.allocAmount); r[16]=n(c.reqTjs)-n(c.allocTjs);
-    r[17]=n(c.req2Rate); r[18]=n(c.req2Amount); r[19]=n(c.req2Tjs);
-    r[20]=n(c.alloc2Rate); r[21]=n(c.alloc2Amount); r[22]=n(c.alloc2Tjs);
-    r[23]=n(c.req2Amount)-n(c.alloc2Amount); r[24]=n(c.req2Tjs)-n(c.alloc2Tjs);
-    r[25]=n(c.allocTotal);
+    var AL=conAlloc(c);   // «Заявка / Выделено» — из дархостов, а без них — как в реестре
+    r[11]=AL.req1; r[12]=AL.req1Tjs;
+    r[13]=AL.alloc1; r[14]=AL.alloc1Tjs;
+    r[15]=AL.req1-AL.alloc1; r[16]=AL.req1Tjs-AL.alloc1Tjs;
+    r[17]=AL.req2Rate; r[18]=AL.req2; r[19]=AL.req2Tjs;
+    r[20]=AL.alloc2Rate; r[21]=AL.alloc2; r[22]=AL.alloc2Tjs;
+    r[23]=AL.req2-AL.alloc2; r[24]=AL.req2Tjs-AL.alloc2Tjs;
+    r[25]=AL.total;
     fold(plan.filter(function(x){return x.cond||n(x.amount);}),
       function(x){return cOut(x.cond);},function(x){return n(x.amount);}).forEach(function(v,k){
       r[26+k*2]=v[0]; r[27+k*2]=m2(v[1]);
