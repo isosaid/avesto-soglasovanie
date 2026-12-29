@@ -2958,13 +2958,15 @@ function editContract(c,opts){
       var pick=(d.id?S.requests.filter(function(r){return r.contractId===d.id;}).sort(byDate)
         .map(function(r){return r.id;}):[]);
       var reqLabel=function(r){
-        var c2=findCon(r.contractId);
         return (r.number||"—")+" · "+dRu(r.date)+" · "+nf(reqTotalCur(r),2)+" "+(r.currency||"")+
-          " · "+STATUS[derivedStatus(r)].short+(c2&&c2.id!==d.id?" · сейчас: № "+(c2.no||""):"");
+          " · "+STATUS[derivedStatus(r)].short;
       };
+      /* Дархост пишется на один контракт. В список — только заявки этого контракта
+         и свободные (без контракта); заявки чужих контрактов не предлагаем. */
+      var pickable=function(q){ return (d.id&&q.contractId===d.id)||!q.contractId||!findCon(q.contractId); };
       var drawPick=function(){
         var box=root.querySelector("#reqPick");
-        var all=S.requests.slice().sort(byDateDesc);
+        var all=S.requests.filter(pickable).sort(byDateDesc);
         var tc=0,tt=0;
         box.innerHTML=pick.map(function(id,i){
           var r=findReq(id);
@@ -2978,7 +2980,12 @@ function editContract(c,opts){
             '<span class="num r">'+(r?nf(reqTotalCur(r),2):"")+'</span><button type="button" class="x" data-del="'+i+
             '" title="Хориҷ кардан · убрать">×</button></div>';
         }).join("")+(pick.length?'<p class="hint">Ҳамагӣ: <b class="num">'+nf(tc,2)+"</b> · сомонӣ <b class=\"num\">"+
-          nf(tt,2)+"</b></p>":"");
+          nf(tt,2)+"</b></p>":"")+
+          (all.filter(function(q){return pick.indexOf(q.id)<0;}).length?"":
+            '<p class="hint">Свободных заявок нет: все дархосты уже относятся к своим контрактам. '+
+            "Заявку на этот контракт создайте на вкладке «Дархостҳо», выбрав в ней этот контракт.</p>");
+        var add=root.querySelector("#reqAdd");
+        if(add)add.disabled=!all.filter(function(q){return pick.indexOf(q.id)<0;}).length;
         [].forEach.call(box.querySelectorAll("select"),function(sl){
           sl.onchange=function(){pick[Number(sl.dataset.i)]=sl.value;drawPick();};
         });
