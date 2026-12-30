@@ -2905,6 +2905,9 @@ function editContract(c,opts){
       "</div></fieldset>"+
 
       /* Заявка ва тақсим — не вводится руками: берётся из дархостов контракта */
+      /* Пардохтҳо — уже внесённые и новые прямо в форме: сохраняются вместе с контрактом */
+      '<fieldset class="grp"><legend>Пардохтҳо · платежи</legend><div id="payBox"></div>'+
+      '<button class="btn sm" type="button" id="payAdd">+ Пардохт</button></fieldset>'+
       '<fieldset class="grp"><legend>Заявка ва тақсим · из дархостов</legend>'+
       '<div id="reqPick"></div>'+
       '<button class="btn sm" type="button" id="reqAdd">+ Дархост</button>'+
@@ -3074,6 +3077,67 @@ function editContract(c,opts){
         readEx();ex.push({});drawEx();
       };
       root._extra=function(){readEx();return ex.filter(function(x){return x.ceh||x.protocolId||x.code||x.bank||x.gtd||x.file;});};
+      /* ── платежи в форме ── */
+      var oldPays=(d.payments||[]).slice().sort(byDate),delPays={},newPays=[];
+      var linkedReqs=function(){return d.id?S.requests.filter(function(r){return r.contractId===d.id;}):[];};
+      var readPays=function(){
+        [].forEach.call(root.querySelectorAll("#payBox .newpay"),function(row){
+          var x=newPays[Number(row.dataset.i)],g=function(k){return row.querySelector('[data-k="'+k+'"]').value;};
+          x.date=g("date");x.amount=cellNum(g("amount"));x.rate=cellNum(g("rate"));x.requestId=g("req");
+        });
+      };
+      var paySum=function(){
+        var cur=root.querySelector("#cCur").value,inv=cellNum(root.querySelector("#cInv").value),paid=0,paidTjs=0;
+        oldPays.forEach(function(p){if(!delPays[p.id]){paid+=Number(p.amount)||0;paidTjs+=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);}});
+        newPays.forEach(function(p){paid+=p.amount||0;paidTjs+=(p.amount||0)*(p.rate||0);});
+        var el=root.querySelector("#paySum"); if(!el)return;
+        el.innerHTML='Пардохтшуда: <b class="num">'+nf(paid,2)+" "+esc(cur)+"</b> · "+
+          'бақия: <b class="num">'+nf(inv-paid,2)+"</b> · ба сомонӣ: <b class=\"num\">"+nf(paidTjs,2)+"</b>"+
+          (newPays.length&&!linkedReqs().length?' · <span style="color:var(--wait)">без дархоста платёж в бюджет не попадёт</span>':"");
+      };
+      var drawPays=function(){
+        var box=root.querySelector("#payBox"),cur=root.querySelector("#cCur").value,inv=cellNum(root.querySelector("#cInv").value);
+        var paid=0,paidTjs=0;
+        oldPays.forEach(function(p){if(!delPays[p.id]){paid+=Number(p.amount)||0;paidTjs+=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);}});
+        newPays.forEach(function(p){paid+=p.amount||0;paidTjs+=(p.amount||0)*(p.rate||0);});
+        var rq=linkedReqs();
+        var reqOpts=function(v){return '<option value="">— бе дархост —</option>'+rq.map(function(r){
+          return '<option value="'+esc(r.id)+'"'+(r.id===v?" selected":"")+">№ "+esc(r.number)+"</option>";}).join("");};
+        box.innerHTML=(oldPays.length?'<table class="grid trgrid"><thead><tr><th>Сана</th><th class=r>Маблағ</th>'+
+          '<th class=r>Курс</th><th class=r>Сомонӣ</th><th>Дархост</th><th></th></tr></thead><tbody>'+
+          oldPays.map(function(p){
+            var rr=p.requestId?findReq(p.requestId):null,del=!!delPays[p.id];
+            return '<tr'+(del?' style="opacity:.45;text-decoration:line-through"':"")+"><td>"+dRu(p.date)+
+              '</td><td class="r num">'+nf(p.amount,2)+'</td><td class="r num">'+nf(p.rate,4)+'</td><td class="r num">'+
+              nf(Number(p.tjs)||p.amount*p.rate,2)+"</td><td>"+(rr?"№ "+esc(rr.number):"—")+'</td><td class="r">'+
+              '<button type="button" class="x" data-pdel="'+esc(p.id)+'" title="'+(del?"Бекор · вернуть":"Нест кардан")+'">'+(del?"↶":"×")+"</button></td></tr>";
+          }).join("")+"</tbody></table>":"")+
+          newPays.map(function(p,i){
+            return '<div class="fgrid newpay" data-i="'+i+'" style="margin-top:8px;grid-template-columns:140px 1fr 100px 1fr 30px">'+
+              '<input type="date" data-k="date" value="'+esc(p.date)+'">'+
+              '<input data-k="amount" class="num" inputmode="decimal" placeholder="Маблағ, '+esc(cur)+'" value="'+(p.amount?planCell(p.amount):"")+'">'+
+              '<input data-k="rate" class="num" inputmode="decimal" placeholder="Курс" value="'+(p.rate?planCell(p.rate):"")+'">'+
+              '<select data-k="req">'+reqOpts(p.requestId)+"</select>"+
+              '<button type="button" class="x" data-ndel="'+i+'" title="Убрать">×</button></div>';
+          }).join("")+
+          '<p class="hint" id="paySum" style="margin-top:8px"></p>';
+        paySum();
+        [].forEach.call(box.querySelectorAll("[data-pdel]"),function(b){b.onclick=function(){readPays();
+          var id=b.dataset.pdel; if(delPays[id])delete delPays[id]; else delPays[id]=1; drawPays();};});
+        [].forEach.call(box.querySelectorAll("[data-ndel]"),function(b){b.onclick=function(){readPays();newPays.splice(Number(b.dataset.ndel),1);drawPays();};});
+        // при вводе только пересчитываем итог: перерисовка сбивала бы фокус соседнего поля
+        [].forEach.call(box.querySelectorAll(".newpay input"),function(inp){inp.oninput=function(){readPays();paySum();};});
+      };
+      root.querySelector("#payAdd").onclick=function(){
+        readPays();
+        var rq=linkedReqs();
+        newPays.push({date:new Date().toISOString().slice(0,10),amount:0,
+          rate:Number(root.querySelector("#cRate").value)||Number(d.rate)||0,requestId:rq.length===1?rq[0].id:""});
+        drawPays();
+      };
+      ["#cCur","#cInv"].forEach(function(q){root.querySelector(q).addEventListener("input",paySum);root.querySelector(q).addEventListener("change",paySum);});
+      root._pays=function(){readPays();return {add:newPays.filter(function(p){return p.amount>0;}),del:Object.keys(delPays)};};
+      drawPays();
       drawEx();
     },
     onOk:function(root){
@@ -3112,6 +3176,11 @@ function editContract(c,opts){
         if(i>=0)S.contracts[i]=d; else S.contracts.push(d);
         S.selCon=d.id;localSave();render();toast("Сабт шуд");return;
       }
+      var pays=root._pays?root._pays():{add:[],del:[]};
+      for(var pi=0;pi<pays.add.length;pi++){
+        if(!pays.add[pi].rate){toast("Курси пардохтро нависед · укажите курс платежа",true);return false;}
+        if(!pays.add[pi].date){toast("Санаи пардохтро нависед · укажите дату платежа",true);return false;}
+      }
       var picks=root._pick?root._pick():[];
       var before=d.id?S.requests.filter(function(r){return r.contractId===d.id;}).map(function(r){return r.id;}).sort().join(","):"";
       var linkChanged=picks.slice().sort().join(",")!==before;
@@ -3119,8 +3188,17 @@ function editContract(c,opts){
       send("saveContract",{contract:d},isNew?"Шартнома сохта шуд":"Сабт шуд").then(function(res){
         if(res&&res.id)S.selCon=res.id; render();
         // привязка выбранных дархостов к контракту
-        if(linkChanged&&res&&res.id)send("linkRequests",{contractId:res.id,requestIds:picks},
+        var chain=Promise.resolve();
+        if(linkChanged&&res&&res.id)chain=send("linkRequests",{contractId:res.id,requestIds:picks},
           "Дархостҳо пайваст шуданд · заявки привязаны: "+picks.length);
+        // платежи из формы: сначала удаления, потом новые — по одному
+        if(res&&res.id&&(pays.add.length||pays.del.length)){
+          pays.del.forEach(function(id){chain=chain.then(function(){return apiPost("deletePayment",{paymentId:id});});});
+          pays.add.forEach(function(p,k){chain=chain.then(function(){return apiPost("addPayment",{contractId:res.id,amount:p.amount,
+            rate:p.rate,date:p.date,requestId:p.requestId,note:"Пардохти "+((d.payments||[]).length-pays.del.length+k+1)+"-ум"});});});
+          chain.then(function(){toast("Пардохтҳо сабт шуданд · платежи записаны");return reload();})
+            .catch(function(e){toast("Платёж не записан: "+(e.message||e),true);reload();});
+        }
         if(opts.attach&&res&&res.id){
           uploadConFile(res.id,opts.attach,"Шартнома · договор").then(function(){
             toast("Шартнома сохта шуд, файл замима шуд · «"+opts.attach.name+"»");
