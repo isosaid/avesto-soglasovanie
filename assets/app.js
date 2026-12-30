@@ -748,20 +748,12 @@ function reqDoc(r){
           :'<span style="color:var(--no)">нишон дода нашуд · код не указан</span>')+"</dd></div></dl>"+
     "</section>"+
 
-    "<section><h3>Маблағ · позиции</h3>"+
-    '<div class="tw"><table class="items"><thead><tr><th style="width:34px">№</th><th>Номгӯй</th><th>Воҳ. ченак</th>'+
-    '<th class="r">Миқдор</th><th class="r">Нарх, '+esc(r.currency||"")+'</th><th class="r">Ҷамъ, '+esc(r.currency||"")+'</th>'+
-    '<th class="r">Ҷамъ, сомонӣ</th></tr></thead><tbody>'+
-    ((r.items||[]).map(function(it,i){
-      var s=(Number(it.qty)||0)*(Number(it.price)||0);
-      return '<tr><td class="num">'+(i+1)+"</td><td>"+esc(it.name)+"</td><td>"+esc(it.unit||"")+"</td>"+
-        '<td class="r num">'+nf(it.qty,0)+'</td><td class="r num">'+nf(it.price,2)+"</td>"+
-        '<td class="r num">'+nf(s,2)+'</td><td class="r num">'+nf(s*(Number(r.rate)||0),2)+"</td></tr>";
-    }).join("")||'<tr><td colspan="7" class="hint">Позиции не заданы</td></tr>')+
-    '</tbody><tfoot><tr><td colspan="5">Ҳамагӣ</td><td class="r num">'+nf(cur,2)+'</td><td class="r num">'+nf(tjs,2)+
-    "</td></tr></tfoot></table></div>"+
-    '<div class="hint" style="margin-top:9px">Курси ҳисобӣ: <b class="num">'+nf(r.rate,4)+"</b> сомонӣ / "+
-    esc(r.currency||"")+' · эквивалент <b class="num">'+nf(tjs,2)+"</b> сомонӣ</div></section>"+
+    "<section><h3>Маблағ · сумма</h3>"+
+    '<dl class="kv"><div><dt>Маблағи умумӣ</dt><dd class="num"><b>'+nf(cur,2)+"</b> "+esc(r.currency||"")+"</dd></div>"+
+    '<div><dt>Курси ҳисобӣ</dt><dd class="num">'+nf(r.rate,4)+" сомонӣ / "+esc(r.currency||"")+"</dd></div>"+
+    '<div><dt>Ба сомонӣ</dt><dd class="num"><b>'+nf(tjs,2)+"</b> сомонӣ</dd></div></dl>"+
+    (cur?"":'<p class="hint codehint warn" style="margin-top:8px">Сумма не указана — откройте «Таҳрир» и введите общую сумму.</p>')+
+    "</section>"+
 
     docsBlock(r)+
     "<section><h3>Масири мувофиқа · маршрут</h3>"+
@@ -2644,6 +2636,13 @@ function editRequest(r,preset){
     currency:"EUR",rate:10.81,items:[{name:"",unit:"евро",qty:1,price:0}],approvals:{}
   };
   if(isNew&&preset)for(var pk in preset)d[pk]=preset[pk];
+  /* общая сумма заявки; у старой записи «10 000 000 × 0» сумма потерялась
+     в «миқдор» — подставляем её, чтобы проверили и сохранили */
+  var amt0=reqTotalCur(d),amtHint="";
+  if(!amt0){
+    var guess=0;(d.items||[]).forEach(function(it){if(!Number(it.price)&&Number(it.qty)>guess)guess=Number(it.qty);});
+    if(guess>1){amt0=guess;amtHint="Сумма была введена в поле «миқдор» при нархе 0 — подставлено "+nf(guess,2)+". Проверьте.";}
+  }
   var opts=S.contracts.map(function(c){
     return '<option value="'+esc(c.id)+'"'+(c.id===d.contractId?" selected":"")+">№ "+esc(c.no)+" — "+esc(c.supplier)+"</option>";
   }).join("");
@@ -2664,36 +2663,20 @@ function editRequest(r,preset){
       '<div><label class="f">Асос · обоснование</label><textarea id="fPurp">'+esc(d.purpose)+"</textarea></div>"+
       '<div><label class="f">Матни бланк (пас аз «хоҳиш менамоем, ки …»)</label>'+
       '<input id="fShort" value="'+esc(d.purposeShort||"")+'" placeholder="барои хариди таҷҳизот …"></div>'+
-      '<div><label class="f">Маблағ · позиции</label><div id="itemsBox"></div>'+
-      '<button class="btn sm" id="addItem" style="margin-top:8px">+ Сатр</button></div>',
+      /* Позиции (миқдор × нарх) не нужны — вводится только общая сумма */
+      '<div class="fgrid"><div><label class="f">Маблағи умумӣ · общая сумма</label>'+
+      '<input id="fAmt" class="num" inputmode="decimal" value="'+esc(amt0?planCell(amt0):"")+'" placeholder="0"></div>'+
+      '<div><label class="f">Ба сомонӣ · в сомони</label><input id="fTjs" class="num" disabled></div></div>'+
+      (amtHint?'<p class="hint codehint warn">'+amtHint+"</p>":""),
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       wireCur(root,"fCur","fRate");
 
-      var box=root.querySelector("#itemsBox");
-      function draw(){
-        box.innerHTML=d.items.map(function(it,i){
-          return '<div class="fgrid" style="margin-bottom:8px;grid-template-columns:minmax(110px,2fr) 80px 70px 100px 34px">'+
-            '<input data-i="'+i+'" data-k="name" value="'+esc(it.name)+'" placeholder="Номгӯй">'+
-            '<input data-i="'+i+'" data-k="unit" value="'+esc(it.unit||"")+'" placeholder="Воҳ.">'+
-            '<input data-i="'+i+'" data-k="qty" class="num" value="'+esc(it.qty)+'" placeholder="Миқдор">'+
-            '<input data-i="'+i+'" data-k="price" class="num" value="'+esc(it.price)+'" placeholder="Нарх">'+
-            '<button class="btn sm" data-del="'+i+'">✕</button></div>';
-        }).join("");
-        var ins=box.querySelectorAll("input");
-        for(var j=0;j<ins.length;j++)(function(inp){
-          inp.oninput=function(){
-            var it=d.items[+inp.dataset.i],k=inp.dataset.k;
-            it[k]=(k==="qty"||k==="price")?(Number(inp.value)||0):inp.value;
-          };
-        })(ins[j]);
-        var dels=box.querySelectorAll("[data-del]");
-        for(var m=0;m<dels.length;m++)(function(b){
-          b.onclick=function(){d.items.splice(+b.dataset.del,1);draw();};
-        })(dels[m]);
-      }
-      draw();
-      root.querySelector("#addItem").onclick=function(){d.items.push({name:"",unit:"",qty:1,price:0});draw();};
+      var amt=root.querySelector("#fAmt"),tj=root.querySelector("#fTjs"),rt=root.querySelector("#fRate");
+      var upd=function(){tj.value=nf(cellNum(amt.value)*(Number(rt.value)||0),2);};
+      amt.oninput=upd; rt.addEventListener("input",upd);
+      root.querySelector("#fCur").addEventListener("change",function(){setTimeout(upd,0);});
+      upd();
     },
     onOk:function(root){
       d.number=root.querySelector("#fNum").value.trim();
@@ -2705,6 +2688,14 @@ function editRequest(r,preset){
       d.purpose=root.querySelector("#fPurp").value.trim();
       d.purposeShort=root.querySelector("#fShort").value.trim();
       if(!d.number){toast("Рақами дархостро нависед",true);return false;}
+      var total=Math.round(cellNum(root.querySelector("#fAmt").value)*100)/100;
+      if(!(total>0)){toast("Маблағи умумиро нависед · укажите общую сумму",true);return false;}
+      // одна строка «сумма»: бланк, бюджет и реестр считают по ней, как раньше
+      if(total!==Math.round(reqTotalCur(d)*100)/100||(d.items||[]).length!==1){
+        var it0=(d.items||[])[0]||{};
+        var UNIT={USD:"доллар",EUR:"евро","СОМ":"сомонӣ",CNY:"юан",RUB:"рубл"};
+        d.items=[{name:it0.name||d.purposeShort||"",unit:UNIT[normCur(d.currency)]||d.currency||"",qty:1,price:total}];
+      }
       if(OFFLINE){
         if(!d.id)d.id="r"+Date.now().toString(36);
         var i=S.requests.findIndex(function(x){return x.id===d.id;});
