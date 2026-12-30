@@ -695,9 +695,25 @@ function renderRequests(){
     (shown.length?'<ul class="list">'+shown.map(function(r){return reqRow(r,sel);}).join("")+"</ul>":
       '<div class="empty"><h3>Дархост нест</h3><p>'+
       (S.loaded?"По этому фильтру заявок нет.":'<span class="spin"></span> Маълумот бор мешавад…')+"</p></div>")+
+    reqTotalFoot(shown)+
     '<div class="foot"><button class="btn sm" id="newReq">+ Дархости нав</button></div></div>'+
     (sel?reqDoc(sel):'<div class="panel"><div class="empty"><h3>Дархост интихоб нашуд</h3>'+
       "<p>Выберите заявку слева — откроются позиции, маршрут согласования и печатный бланк на таджикском.</p></div></div>")+
+    "</div>";
+}
+/* итог под списком заявок: всего в сомони и по каждой валюте (по текущему фильтру) */
+function reqTotalFoot(list){
+  if(!list.length)return "";
+  var tjs=0,byCur={};
+  list.forEach(function(r){
+    tjs+=reqTotalTjs(r);
+    var c=normCur(r.currency)||"—"; byCur[c]=(byCur[c]||0)+reqTotalCur(r);
+  });
+  var curs=Object.keys(byCur);
+  var line=function(l,v){return '<div style="display:flex;gap:8px"><span>'+l+'</span><b class="num" style="margin-left:auto">'+v+"</b></div>";};
+  return '<div class="foot" style="font-size:13px;color:var(--ink-soft);display:grid;gap:3px">'+
+    line("Ҳамагӣ · "+list.length+" дархост",nf(tjs,2)+" сомонӣ")+
+    (curs.length>1||curs[0]!=="СОМ"?curs.map(function(c){return line("&nbsp;&nbsp;"+esc(c),nf(byCur[c],2));}).join(""):"")+
     "</div>";
 }
 function reqRow(r,sel){
