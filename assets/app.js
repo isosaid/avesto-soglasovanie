@@ -771,6 +771,7 @@ function reqDoc(r){
     (cur?"":'<p class="hint codehint warn" style="margin-top:8px">Сумма не указана — откройте «Таҳрир» и введите общую сумму.</p>')+
     "</section>"+
 
+    reqPayBlock(r,c)+
     docsBlock(r)+
     "<section><h3>Масири мувофиқа · маршрут</h3>"+
     '<ol class="route">'+S.signers.map(function(p,i){return routeStep(p,i,r,st);}).join("")+"</ol></section>"+
@@ -788,6 +789,28 @@ function reqDoc(r){
     (st==="paid"?'<p class="hint" style="margin-top:10px">Пардохт қайд шуд '+dStamp(r.paidAt)+".</p>":"")+
     (st==="approved"&&!canPay?'<p class="hint" style="margin-top:10px">Масир пурра шуд. Отметить оплату может любой подписант.</p>':"")+
     "</section></div>";
+}
+/* Пардохтҳо в карточке дархоста: платежи контракта с её номером, итог и «+ Пардохт» */
+function reqPayBlock(r,c){
+  if(!c)return "<section><h3>Пардохтҳо · платежи</h3>"+
+    '<p class="hint">Платежи записываются по контракту. Привяжите заявку к контракту '+
+    "(карточка контракта → «Таҳрир» → «Заявка ва тақсим»), и здесь появится «+ Пардохт».</p></section>";
+  var ps=(c.payments||[]).filter(function(p){return String(p.requestId||"")===String(r.id);}).sort(byDate);
+  var paid=0,tj=0;
+  ps.forEach(function(p){paid+=Number(p.amount)||0;tj+=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);});
+  return "<section><h3>Пардохтҳо · платежи</h3>"+
+    '<div class="paylist">'+(ps.map(function(p,i){
+      return '<div class="pay"><span class="n">'+(i+1)+"</span><span>"+esc(p.note||"Пардохт")+
+        (p.date?' · <span class="num" style="font-size:12px;color:var(--ink-faint)">'+dRu(p.date)+"</span>":"")+
+        '<br><span class="num" style="font-size:12px;color:var(--ink-faint)">курс '+nf(p.rate,4)+" · "+
+        nf(Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0),2)+" сомонӣ</span>"+
+        '</span><span class="a">'+nf(p.amount,2)+" "+esc(c.currency||"")+"</span>"+
+        (p.id?'<button class="x" data-act="delpay" data-id="'+esc(c.id)+'" data-pay="'+esc(p.id)+
+          '" title="Пардохтро нест кардан">×</button>':"")+"</div>";
+    }).join("")||'<p class="hint">Пардохт сабт нашудааст · платежей нет</p>')+"</div>"+
+    '<p class="hint" style="margin-top:10px">'+reqPaySum(r,c,paid,tj)+"</p>"+
+    '<div class="acts" style="margin-top:10px"><button class="btn sm pri" data-act="reqpay" data-id="'+esc(r.id)+
+    '">+ Пардохт</button></div></section>';
 }
 function waitHint(r){
   var fk=finalKey(),tail="";
@@ -1214,60 +1237,150 @@ function addTranche(c){
   });
 }
 
+/* ── Редактор платежей: одна и та же таблица в форме контракта, в форме
+   дархоста и в окне «+ Пардохт». Старые платежи — список с × (удаление при
+   сохранении), новые — строки «сана · маблағ · курс · дархост», «+ Пардохт»
+   добавляет ещё строку: транши 2-3 раза вносятся за один раз. ──
+   cfg: box, add (селекторы), pays (внесённые), cur(), rate(), reqs() — список
+   дархостов для выбора, или fixedReq — id одного дархоста, sum(paid,tjs,n) */
+function payEditor(root,cfg){
+  var old=(cfg.pays||[]).slice().sort(byDate),del={},neu=[];
+  var box=root.querySelector(cfg.box);
+  var tjsOf=function(p){return Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);};
+  var read=function(){
+    [].forEach.call(box.querySelectorAll(".newpay"),function(row){
+      var x=neu[Number(row.dataset.i)],g=function(k){var e=row.querySelector('[data-k="'+k+'"]');return e?e.value:"";};
+      x.date=g("date");x.amount=cellNum(g("amount"));x.rate=cellNum(g("rate"));
+      x.requestId=cfg.fixedReq||g("req");
+    });
+  };
+  var sum=function(){
+    var paid=0,tj=0;
+    old.forEach(function(p){if(!del[p.id]){paid+=Number(p.amount)||0;tj+=tjsOf(p);}});
+    neu.forEach(function(p){paid+=p.amount||0;tj+=(p.amount||0)*(p.rate||0);});
+    var el=box.querySelector(".paysum"); if(el)el.innerHTML=cfg.sum(paid,tj,neu.length);
+  };
+  var draw=function(){
+    var cur=cfg.cur(),rq=cfg.fixedReq?[]:(cfg.reqs?cfg.reqs():[]);
+    var reqOpts=function(v){return '<option value="">— бе дархост —</option>'+rq.map(function(r){
+      return '<option value="'+esc(r.id)+'"'+(r.id===v?" selected":"")+">№ "+esc(r.number)+"</option>";}).join("");};
+    var cols=cfg.fixedReq?"140px 1fr 110px 30px":"140px 1fr 100px 1fr 30px";
+    box.innerHTML=(old.length?'<table class="grid trgrid"><thead><tr><th>Сана</th><th class=r>Маблағ</th>'+
+      '<th class=r>Курс</th><th class=r>Сомонӣ</th>'+(cfg.fixedReq?"":"<th>Дархост</th>")+"<th></th></tr></thead><tbody>"+
+      old.map(function(p){
+        var rr=p.requestId?findReq(p.requestId):null,dl=!!del[p.id];
+        return "<tr"+(dl?' style="opacity:.45;text-decoration:line-through"':"")+"><td>"+dRu(p.date)+
+          '</td><td class="r num">'+nf(p.amount,2)+'</td><td class="r num">'+nf(p.rate,4)+'</td><td class="r num">'+
+          nf(tjsOf(p),2)+"</td>"+(cfg.fixedReq?"":"<td>"+(rr?"№ "+esc(rr.number):"—")+"</td>")+'<td class="r">'+
+          (p.id?'<button type="button" class="x" data-pdel="'+esc(p.id)+'" title="'+(dl?"Бекор · вернуть":"Нест кардан")+'">'+(dl?"↶":"×")+"</button>":"")+
+          "</td></tr>";
+      }).join("")+"</tbody></table>":"")+
+      (neu.length?'<div class="hint" style="margin-top:8px">Пардохти нав · новые платежи (сана · маблағ, '+esc(cur)+" · курс"+
+        (cfg.fixedReq?"":" · дархост")+")</div>":"")+
+      neu.map(function(p,i){
+        return '<div class="fgrid newpay" data-i="'+i+'" style="margin-top:6px;grid-template-columns:'+cols+'">'+
+          '<input type="date" data-k="date" value="'+esc(p.date)+'">'+
+          '<input data-k="amount" class="num" inputmode="decimal" placeholder="Маблағ, '+esc(cur)+'" value="'+(p.amount?planCell(p.amount):"")+'">'+
+          '<input data-k="rate" class="num" inputmode="decimal" placeholder="Курс" value="'+(p.rate?planCell(p.rate):"")+'">'+
+          (cfg.fixedReq?"":'<select data-k="req">'+reqOpts(p.requestId)+"</select>")+
+          '<button type="button" class="x" data-ndel="'+i+'" title="Убрать">×</button></div>';
+      }).join("")+
+      (!old.length&&!neu.length?'<p class="hint">Пардохт сабт нашудааст · платежей нет</p>':"")+
+      '<p class="hint paysum" style="margin-top:8px"></p>';
+    sum();
+    [].forEach.call(box.querySelectorAll("[data-pdel]"),function(b){b.onclick=function(){read();
+      var id=b.dataset.pdel; if(del[id])delete del[id]; else del[id]=1; draw();};});
+    [].forEach.call(box.querySelectorAll("[data-ndel]"),function(b){b.onclick=function(){read();neu.splice(Number(b.dataset.ndel),1);draw();};});
+    // при вводе только пересчитываем итог: перерисовка сбила бы фокус и дату
+    [].forEach.call(box.querySelectorAll(".newpay input,.newpay select"),function(inp){
+      inp.oninput=function(){read();sum();}; inp.onchange=function(){read();sum();};});
+  };
+  var addRow=function(){
+    read();
+    var rq=cfg.fixedReq?[]:(cfg.reqs?cfg.reqs():[]);
+    neu.push({date:new Date().toISOString().slice(0,10),amount:0,rate:Number(cfg.rate())||0,
+      requestId:cfg.fixedReq||(rq.length===1?rq[0].id:"")});
+    draw();
+    var a=box.querySelectorAll('.newpay [data-k="amount"]'); if(a.length)a[a.length-1].focus();
+  };
+  if(cfg.add)root.querySelector(cfg.add).onclick=addRow;
+  if(cfg.startRow)neu.push({date:new Date().toISOString().slice(0,10),amount:cfg.startAmount||0,rate:Number(cfg.rate())||0,
+    requestId:cfg.fixedReq||cfg.startReq||""});
+  draw();
+  return {
+    get:function(){read();return {add:neu.filter(function(p){return p.amount>0;}),del:Object.keys(del)};},
+    sum:sum,
+    redraw:function(){read();draw();}
+  };
+}
+/* проверка новых платежей перед сохранением */
+function payCheck(pays){
+  for(var i=0;i<pays.add.length;i++){
+    if(!pays.add[i].date){toast("Санаи пардохтро нависед · укажите дату платежа",true);return false;}
+    if(!pays.add[i].rate){toast("Курси пардохтро нависед · укажите курс платежа",true);return false;}
+  }
+  return true;
+}
+/* запись: сначала удаления, потом новые — по одному, затем перезагрузка */
+function savePays(conId,pays){
+  var c=findCon(conId),n0=((c&&c.payments)||[]).length-pays.del.length;
+  if(OFFLINE){
+    if(!c)return Promise.resolve();
+    c.payments=(c.payments||[]).filter(function(p){return pays.del.indexOf(p.id)<0;}).concat(pays.add.map(function(p,k){
+      return {id:"p"+Date.now().toString(36)+k,amount:p.amount,rate:p.rate,tjs:p.amount*p.rate,date:p.date,
+        note:"Пардохти "+(n0+k+1)+"-ум",requestId:p.requestId||""};}));
+    localSave();render();toast("Пардохтҳо сабт шуданд · платежи записаны");return Promise.resolve();
+  }
+  var chain=Promise.resolve();
+  pays.del.forEach(function(id){chain=chain.then(function(){return apiPost("deletePayment",{paymentId:id});});});
+  pays.add.forEach(function(p,k){chain=chain.then(function(){return apiPost("addPayment",{contractId:conId,amount:p.amount,
+    rate:p.rate,date:p.date,requestId:p.requestId||"",note:"Пардохти "+(n0+k+1)+"-ум"});});});
+  return chain.then(function(){toast("Пардохтҳо сабт шуданд · платежи записаны: +"+pays.add.length+
+      (pays.del.length?" / −"+pays.del.length:""));return reload();})
+    .catch(function(e){toast("Платёж не записан: "+(e.message||e),true);return reload();});
+}
+/* сумма заявки и оплаты по ней: в валюте контракта, если совпадает, иначе в сомони */
+function reqPaySum(r,c,paid,tj,n){
+  var same=c&&normCur(c.currency)===normCur(r.currency);
+  var tot=same?reqTotalCur(r):reqTotalTjs(r),got=same?paid:tj,u=same?(c.currency||""):"сомонӣ";
+  var rest=tot-got;
+  return 'Маблағи дархост: <b class="num">'+nf(tot,2)+" "+esc(u)+"</b> · пардохтшуда: <b class=\"num\">"+nf(got,2)+
+    "</b> · "+(rest< -0.005?'<span style="color:var(--no)">зиёд: <b class="num">'+nf(-rest,2)+"</b></span>"
+      :'бақия: <b class="num" style="color:'+(rest>0.005?"var(--wait)":"var(--ok)")+'">'+nf(rest,2)+"</b>")+
+    (same?' · ба сомонӣ: <b class="num">'+nf(tj,2)+"</b>":"");
+}
+
 /* ── «+ Пардохт»: платёж по контракту, привязанный к заявке ──
  * Иҷроиш бюджета считается по заявкам, поэтому платёж по возможности
  * привязывается к заявке; без неё он виден в контракте, но не в бюджете. */
-function addPayment(c){
+function addPayment(c,reqId){
   if(!c)return;
   var reqs=S.requests.filter(function(r){return r.contractId===c.id;});
-  var tr=tranches(c);
-  var today=new Date().toISOString().slice(0,10);
-  var bal=Math.max(0,(Number(c.invoice)||0)-(c.payments||[]).reduce(function(s,p){return s+(Number(p.amount)||0);},0));
+  var fixed=reqId?findReq(reqId):null, ed=null;
+  var paidC=(c.payments||[]).reduce(function(s,p){return s+(Number(p.amount)||0);},0);
   modal({
-    title:"Пардохт · шартнома № "+c.no,
-    body:'<div class="fgrid">'+
-      '<div><label class="f">Сана · дата</label><input id="pyDate" type="date" value="'+today+'"></div>'+
-      '<div><label class="f">Маблағ, '+esc(c.currency||"")+'</label>'+
-      '<input id="pyAmt" class="num" inputmode="decimal" value="'+(bal?Math.round(bal*100)/100:"")+'"></div>'+
-      '<div><label class="f">Курс · сомонӣ за 1 '+esc(c.currency||"")+'</label>'+
-      '<input id="pyRate" class="num" inputmode="decimal" value="'+(Number(c.rate)||"")+'"></div></div>'+
-      '<div><label class="f">Дархост · заявка</label><select id="pyReq">'+
-      '<option value="">— бе дархост · без заявки —</option>'+reqs.map(function(r){
-        return '<option value="'+esc(r.id)+'"'+(reqs.length===1?" selected":"")+">№ "+esc(r.number)+
-          (r.tranche?" · транш "+esc(r.tranche):"")+" · "+dRu(r.date)+"</option>";
-      }).join("")+"</select></div>"+
-      '<div><label class="f">Эзоҳ · примечание</label><input id="pyNote" placeholder="Пардохти '+
-      ((c.payments||[]).length+1)+'-ум'+(tr.length?" / транш":"")+'"></div>'+
-      '<p class="hint" id="pyHint"></p>',
+    title:"Пардохт · "+(fixed?"дархости № "+esc(fixed.number)+" · ":"")+"шартнома № "+esc(c.no),
+    body:'<div id="pyBox"></div>'+
+      '<button class="btn sm" type="button" id="pyAdd" style="margin-top:8px">+ Пардохт · ещё платёж</button>'+
+      '<p class="hint" style="margin-top:8px">Если оплата шла траншами — нажмите «+» и внесите каждую дату и сумму отдельно. '+
+      (fixed?"Платежи войдут в иҷроиш бюджета по статье и цеху этой заявки."
+        :"Без заявки платёж будет виден в контракте, но в бюджет не попадёт.")+"</p>",
     okText:"Сабт кардан",
     onOpen:function(root){
-      var h=root.querySelector("#pyHint"),sel=root.querySelector("#pyReq");
-      var amt=root.querySelector("#pyAmt"),rate=root.querySelector("#pyRate");
-      function upd(){
-        var a=Number(String(amt.value).replace(/\s/g,"").replace(",","."))||0;
-        var k=Number(String(rate.value).replace(",","."))||0;
-        h.innerHTML=(a&&k?"В сомони: <b>"+nf(a*k,2)+"</b>. ":"")+
-          (sel.value?"Платёж войдёт в иҷроиш бюджета по статье и цеху заявки."
-            :'<span style="color:var(--wait)">Без заявки платёж будет виден в контракте, но в бюджет не попадёт.</span>');
-      }
-      [sel,amt,rate].forEach(function(x){x.oninput=upd;x.onchange=upd;});
-      upd();
+      ed=payEditor(root,{box:"#pyBox",add:"#pyAdd",pays:[],startRow:true,
+        cur:function(){return c.currency||"";},rate:function(){return c.rate;},
+        fixedReq:fixed?fixed.id:"",reqs:function(){return reqs;},startReq:reqs.length===1?reqs[0].id:"",
+        sum:function(paid,tj){
+          var bal=(Number(c.invoice)||0)-paidC-paid;
+          return "Ҳамагӣ нав: <b class=\"num\">"+nf(paid,2)+" "+esc(c.currency||"")+"</b> · ба сомонӣ: <b class=\"num\">"+nf(tj,2)+
+            "</b> · бақияи шартнома пас аз ин: <b class=\"num\">"+nf(bal,2)+"</b>";
+        }});
     },
-    onOk:function(root){
-      var a=Number(String(root.querySelector("#pyAmt").value).replace(/\s/g,"").replace(",","."))||0;
-      var k=Number(String(root.querySelector("#pyRate").value).replace(",","."))||0;
-      var dt=root.querySelector("#pyDate").value;
-      if(a<=0){toast("Маблағ нодуруст · неверная сумма",true);return false;}
-      if(!k){toast("Курсро нависед · укажите курс",true);return false;}
-      if(!dt){toast("Санаро нависед · укажите дату",true);return false;}
-      var note=root.querySelector("#pyNote").value.trim()||("Пардохти "+((c.payments||[]).length+1)+"-ум");
-      var pay={contractId:c.id,amount:a,rate:k,date:dt,note:note,requestId:root.querySelector("#pyReq").value};
-      if(OFFLINE){
-        c.payments=(c.payments||[]).concat([{id:"p"+Date.now().toString(36),amount:a,rate:k,tjs:a*k,
-          date:dt,note:note,requestId:pay.requestId}]);
-        localSave();render();toast("Пардохт сабт шуд");return;
-      }
-      send("addPayment",pay,"Пардохт сабт шуд · платёж записан");
+    onOk:function(){
+      var pays=ed.get();
+      if(!pays.add.length){toast("Маблағро нависед · укажите сумму",true);return false;}
+      if(!payCheck(pays))return false;
+      savePays(c.id,pays);
     }
   });
 }
@@ -2537,6 +2650,7 @@ function act(a,id,btn){
   if(a==="submit"){doSubmit(r);return;}
   if(a==="approve"||a==="reject"){decide(r,a==="approve"?"approved":"rejected");return;}
   if(a==="pay"){markPaid(r);return;}
+  if(a==="reqpay"){if(r)addPayment(findCon(r.contractId),r.id);return;}
   if(a==="editreq"){editRequest(r);return;}
   if(a==="editcon"){editContract(findCon(id));return;}
   if(a==="delreq"){delRequest(r);return;}
@@ -2662,6 +2776,7 @@ function editRequest(r,preset){
   var opts=S.contracts.map(function(c){
     return '<option value="'+esc(c.id)+'"'+(c.id===d.contractId?" selected":"")+">№ "+esc(c.no)+" — "+esc(c.supplier)+"</option>";
   }).join("");
+  var rc=!isNew&&d.id?findCon(d.contractId):null;
   modal({
     title:isNew?"Дархости нав":"Таҳрири дархост",
     body:'<div class="fgrid">'+
@@ -2683,10 +2798,31 @@ function editRequest(r,preset){
       '<div class="fgrid"><div><label class="f">Маблағи умумӣ · общая сумма</label>'+
       '<input id="fAmt" class="num" inputmode="decimal" value="'+esc(amt0?planCell(amt0):"")+'" placeholder="0"></div>'+
       '<div><label class="f">Ба сомонӣ · в сомони</label><input id="fTjs" class="num" disabled></div></div>'+
-      (amtHint?'<p class="hint codehint warn">'+amtHint+"</p>":""),
+      (amtHint?'<p class="hint codehint warn">'+amtHint+"</p>":"")+
+      /* Пардохтҳо — платежи по этой заявке (хранятся в контракте): транши 2-3 раза через «+» */
+      (rc?'<fieldset class="grp"><legend>Пардохтҳо · платежи (шартнома № '+esc(rc.no)+", "+esc(rc.currency||"")+")</legend>"+
+        '<div id="rpBox"></div><button class="btn sm" type="button" id="rpAdd">+ Пардохт</button></fieldset>'
+       :(isNew?"":'<p class="hint">Пардохт: заявка не привязана к контракту — платежи вносятся после привязки '+
+        "(карточка контракта → «Таҳрир» → «Заявка ва тақсим»).</p>")),
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       wireCur(root,"fCur","fRate");
+      if(rc){
+        var rped=payEditor(root,{box:"#rpBox",add:"#rpAdd",fixedReq:d.id,
+          pays:(rc.payments||[]).filter(function(p){return String(p.requestId||"")===String(d.id);}),
+          cur:function(){return rc.currency||"";},
+          rate:function(){return normCur(rc.currency)===normCur(root.querySelector("#fCur").value)?
+            (Number(root.querySelector("#fRate").value)||rc.rate):rc.rate;},
+          sum:function(paid,tj){
+            var t=JSON.parse(JSON.stringify(d));t.currency=root.querySelector("#fCur").value;
+            t.rate=Number(root.querySelector("#fRate").value)||0;
+            var tot=Math.round(cellNum(root.querySelector("#fAmt").value)*100)/100;
+            t.items=[{qty:1,price:tot}];
+            return reqPaySum(t,rc,paid,tj);
+          }});
+        ["#fAmt","#fRate","#fCur"].forEach(function(q){root.querySelector(q).addEventListener("input",rped.sum);root.querySelector(q).addEventListener("change",rped.sum);});
+        root._pays=rped.get;
+      }
 
       var amt=root.querySelector("#fAmt"),tj=root.querySelector("#fTjs"),rt=root.querySelector("#fRate");
       var upd=function(){tj.value=nf(cellNum(amt.value)*(Number(rt.value)||0),2);};
@@ -2712,11 +2848,24 @@ function editRequest(r,preset){
         var UNIT={USD:"доллар",EUR:"евро","СОМ":"сомонӣ",CNY:"юан",RUB:"рубл"};
         d.items=[{name:it0.name||d.purposeShort||"",unit:UNIT[normCur(d.currency)]||d.currency||"",qty:1,price:total}];
       }
+      var pays=root._pays?root._pays():{add:[],del:[]},hasPays=pays.add.length||pays.del.length;
+      if(!payCheck(pays))return false;
+      /* изменились ли сами поля заявки (а не только платежи): только платежи —
+         заявку не пересохраняем, иначе у подписанной снялись бы визы */
+      var KEYS=["number","date","company","currency","rate","purpose","purposeShort"];
+      var changed=isNew||KEYS.some(function(k){return String(d[k]==null?"":d[k])!==String(r[k]==null?"":r[k]);})||
+        Math.round(reqTotalCur(d)*100)!==Math.round(reqTotalCur(r)*100)||JSON.stringify(d.items)!==JSON.stringify(r.items);
+      if(!changed){
+        if(hasPays)savePays(rc.id,pays); else toast("Тағйирот нест · изменений нет");
+        return;
+      }
       if(OFFLINE){
         if(!d.id)d.id="r"+Date.now().toString(36);
         var i=S.requests.findIndex(function(x){return x.id===d.id;});
         if(i>=0)S.requests[i]=d; else S.requests.push(d);
-        S.selReq=d.id;localSave();render();toast("Сабт шуд");return;
+        S.selReq=d.id;localSave();render();toast("Сабт шуд");
+        if(hasPays)savePays(rc.id,pays);
+        return;
       }
       /* Правка уже отправленной заявки: сервер требует force и снимает визы —
          подписывали другой документ. Предупреждаем до отправки. */
@@ -2725,6 +2874,7 @@ function editRequest(r,preset){
         send("saveRequest",{request:d,force:sent?true:undefined},
           isNew?"Дархост сохта шуд":"Сабт шуд").then(function(res){
           if(res&&res.id)S.selReq=res.id; render();
+          if(hasPays&&rc)return savePays(rc.id,pays);
         });
       };
       if(vis){
@@ -3078,66 +3228,19 @@ function editContract(c,opts){
       };
       root._extra=function(){readEx();return ex.filter(function(x){return x.ceh||x.protocolId||x.code||x.bank||x.gtd||x.file;});};
       /* ── платежи в форме ── */
-      var oldPays=(d.payments||[]).slice().sort(byDate),delPays={},newPays=[];
       var linkedReqs=function(){return d.id?S.requests.filter(function(r){return r.contractId===d.id;}):[];};
-      var readPays=function(){
-        [].forEach.call(root.querySelectorAll("#payBox .newpay"),function(row){
-          var x=newPays[Number(row.dataset.i)],g=function(k){return row.querySelector('[data-k="'+k+'"]').value;};
-          x.date=g("date");x.amount=cellNum(g("amount"));x.rate=cellNum(g("rate"));x.requestId=g("req");
-        });
-      };
-      var paySum=function(){
-        var cur=root.querySelector("#cCur").value,inv=cellNum(root.querySelector("#cInv").value),paid=0,paidTjs=0;
-        oldPays.forEach(function(p){if(!delPays[p.id]){paid+=Number(p.amount)||0;paidTjs+=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);}});
-        newPays.forEach(function(p){paid+=p.amount||0;paidTjs+=(p.amount||0)*(p.rate||0);});
-        var el=root.querySelector("#paySum"); if(!el)return;
-        el.innerHTML='Пардохтшуда: <b class="num">'+nf(paid,2)+" "+esc(cur)+"</b> · "+
-          'бақия: <b class="num">'+nf(inv-paid,2)+"</b> · ба сомонӣ: <b class=\"num\">"+nf(paidTjs,2)+"</b>"+
-          (newPays.length&&!linkedReqs().length?' · <span style="color:var(--wait)">без дархоста платёж в бюджет не попадёт</span>':"");
-      };
-      var drawPays=function(){
-        var box=root.querySelector("#payBox"),cur=root.querySelector("#cCur").value,inv=cellNum(root.querySelector("#cInv").value);
-        var paid=0,paidTjs=0;
-        oldPays.forEach(function(p){if(!delPays[p.id]){paid+=Number(p.amount)||0;paidTjs+=Number(p.tjs)||(Number(p.amount)||0)*(Number(p.rate)||0);}});
-        newPays.forEach(function(p){paid+=p.amount||0;paidTjs+=(p.amount||0)*(p.rate||0);});
-        var rq=linkedReqs();
-        var reqOpts=function(v){return '<option value="">— бе дархост —</option>'+rq.map(function(r){
-          return '<option value="'+esc(r.id)+'"'+(r.id===v?" selected":"")+">№ "+esc(r.number)+"</option>";}).join("");};
-        box.innerHTML=(oldPays.length?'<table class="grid trgrid"><thead><tr><th>Сана</th><th class=r>Маблағ</th>'+
-          '<th class=r>Курс</th><th class=r>Сомонӣ</th><th>Дархост</th><th></th></tr></thead><tbody>'+
-          oldPays.map(function(p){
-            var rr=p.requestId?findReq(p.requestId):null,del=!!delPays[p.id];
-            return '<tr'+(del?' style="opacity:.45;text-decoration:line-through"':"")+"><td>"+dRu(p.date)+
-              '</td><td class="r num">'+nf(p.amount,2)+'</td><td class="r num">'+nf(p.rate,4)+'</td><td class="r num">'+
-              nf(Number(p.tjs)||p.amount*p.rate,2)+"</td><td>"+(rr?"№ "+esc(rr.number):"—")+'</td><td class="r">'+
-              '<button type="button" class="x" data-pdel="'+esc(p.id)+'" title="'+(del?"Бекор · вернуть":"Нест кардан")+'">'+(del?"↶":"×")+"</button></td></tr>";
-          }).join("")+"</tbody></table>":"")+
-          newPays.map(function(p,i){
-            return '<div class="fgrid newpay" data-i="'+i+'" style="margin-top:8px;grid-template-columns:140px 1fr 100px 1fr 30px">'+
-              '<input type="date" data-k="date" value="'+esc(p.date)+'">'+
-              '<input data-k="amount" class="num" inputmode="decimal" placeholder="Маблағ, '+esc(cur)+'" value="'+(p.amount?planCell(p.amount):"")+'">'+
-              '<input data-k="rate" class="num" inputmode="decimal" placeholder="Курс" value="'+(p.rate?planCell(p.rate):"")+'">'+
-              '<select data-k="req">'+reqOpts(p.requestId)+"</select>"+
-              '<button type="button" class="x" data-ndel="'+i+'" title="Убрать">×</button></div>';
-          }).join("")+
-          '<p class="hint" id="paySum" style="margin-top:8px"></p>';
-        paySum();
-        [].forEach.call(box.querySelectorAll("[data-pdel]"),function(b){b.onclick=function(){readPays();
-          var id=b.dataset.pdel; if(delPays[id])delete delPays[id]; else delPays[id]=1; drawPays();};});
-        [].forEach.call(box.querySelectorAll("[data-ndel]"),function(b){b.onclick=function(){readPays();newPays.splice(Number(b.dataset.ndel),1);drawPays();};});
-        // при вводе только пересчитываем итог: перерисовка сбивала бы фокус соседнего поля
-        [].forEach.call(box.querySelectorAll(".newpay input"),function(inp){inp.oninput=function(){readPays();paySum();};});
-      };
-      root.querySelector("#payAdd").onclick=function(){
-        readPays();
-        var rq=linkedReqs();
-        newPays.push({date:new Date().toISOString().slice(0,10),amount:0,
-          rate:Number(root.querySelector("#cRate").value)||Number(d.rate)||0,requestId:rq.length===1?rq[0].id:""});
-        drawPays();
-      };
-      ["#cCur","#cInv"].forEach(function(q){root.querySelector(q).addEventListener("input",paySum);root.querySelector(q).addEventListener("change",paySum);});
-      root._pays=function(){readPays();return {add:newPays.filter(function(p){return p.amount>0;}),del:Object.keys(delPays)};};
-      drawPays();
+      var ped=payEditor(root,{box:"#payBox",add:"#payAdd",pays:d.payments||[],
+        cur:function(){return root.querySelector("#cCur").value;},
+        rate:function(){return Number(root.querySelector("#cRate").value)||Number(d.rate)||0;},
+        reqs:linkedReqs,
+        sum:function(paid,tj,n){
+          var cur=root.querySelector("#cCur").value,inv=cellNum(root.querySelector("#cInv").value);
+          return 'Пардохтшуда: <b class="num">'+nf(paid,2)+" "+esc(cur)+"</b> · "+
+            'бақия: <b class="num">'+nf(inv-paid,2)+"</b> · ба сомонӣ: <b class=\"num\">"+nf(tj,2)+"</b>"+
+            (n&&!linkedReqs().length?' · <span style="color:var(--wait)">без дархоста платёж в бюджет не попадёт</span>':"");
+        }});
+      ["#cCur","#cInv"].forEach(function(q){root.querySelector(q).addEventListener("input",ped.sum);root.querySelector(q).addEventListener("change",ped.sum);});
+      root._pays=ped.get;
       drawEx();
     },
     onOk:function(root){
@@ -3170,16 +3273,15 @@ function editContract(c,opts){
       if(!d.no){toast("Рақами шартномаро нависед",true);return false;}
       if(!d.supplier){toast("Интиқолдиҳандаро нависед · укажите поставщика",true);return false;}
       if(!(Number(d.invoice)||0)){toast("Маблағи ИНВОЙС холӣ · укажите сумму инвойса",true);return false;}
+      var pays=root._pays?root._pays():{add:[],del:[]};
+      if(!payCheck(pays))return false;
       if(OFFLINE){
         if(!d.id)d.id="c"+Date.now().toString(36);
         var i=S.contracts.findIndex(function(x){return x.id===d.id;});
         if(i>=0)S.contracts[i]=d; else S.contracts.push(d);
-        S.selCon=d.id;localSave();render();toast("Сабт шуд");return;
-      }
-      var pays=root._pays?root._pays():{add:[],del:[]};
-      for(var pi=0;pi<pays.add.length;pi++){
-        if(!pays.add[pi].rate){toast("Курси пардохтро нависед · укажите курс платежа",true);return false;}
-        if(!pays.add[pi].date){toast("Санаи пардохтро нависед · укажите дату платежа",true);return false;}
+        S.selCon=d.id;localSave();render();toast("Сабт шуд");
+        if(pays.add.length||pays.del.length)savePays(d.id,pays);
+        return;
       }
       var picks=root._pick?root._pick():[];
       var before=d.id?S.requests.filter(function(r){return r.contractId===d.id;}).map(function(r){return r.id;}).sort().join(","):"";
@@ -3192,13 +3294,8 @@ function editContract(c,opts){
         if(linkChanged&&res&&res.id)chain=send("linkRequests",{contractId:res.id,requestIds:picks},
           "Дархостҳо пайваст шуданд · заявки привязаны: "+picks.length);
         // платежи из формы: сначала удаления, потом новые — по одному
-        if(res&&res.id&&(pays.add.length||pays.del.length)){
-          pays.del.forEach(function(id){chain=chain.then(function(){return apiPost("deletePayment",{paymentId:id});});});
-          pays.add.forEach(function(p,k){chain=chain.then(function(){return apiPost("addPayment",{contractId:res.id,amount:p.amount,
-            rate:p.rate,date:p.date,requestId:p.requestId,note:"Пардохти "+((d.payments||[]).length-pays.del.length+k+1)+"-ум"});});});
-          chain.then(function(){toast("Пардохтҳо сабт шуданд · платежи записаны");return reload();})
-            .catch(function(e){toast("Платёж не записан: "+(e.message||e),true);reload();});
-        }
+        if(res&&res.id&&(pays.add.length||pays.del.length))
+          chain.then(function(){return savePays(res.id,pays);});
         if(opts.attach&&res&&res.id){
           uploadConFile(res.id,opts.attach,"Шартнома · договор").then(function(){
             toast("Шартнома сохта шуд, файл замима шуд · «"+opts.attach.name+"»");
