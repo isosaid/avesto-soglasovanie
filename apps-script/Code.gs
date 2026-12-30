@@ -29,7 +29,7 @@ var COLS = {
               'alloc2Rate','alloc2Amount','alloc2Tjs','allocTotal',
               'plan1Cond','plan1Sum','plan2Cond','plan2Sum','plan3Cond','plan3Sum','code','protocolId','ceh','schedule','seq','extra'],
   payments:  ['id','contractId','amount','date','rate','tjs','note','requestId'],
-  requests:  ['id','number','date','company','contractId','currency','rate','purpose','purposeShort','submittedAt','paidAt','createdAt','code','tranche','ceh'],
+  requests:  ['id','number','date','company','contractId','currency','rate','purpose','purposeShort','submittedAt','paidAt','createdAt','code','tranche','ceh','seq'],
   items:     ['id','requestId','name','unit','qty','price'],
   approvals: ['id','requestId','roleKey','decision','at','byName','comment'],
   signers:   ['key','posTj','posRu','name','login','password','order','role'],
@@ -214,7 +214,7 @@ function uid(prefix) {
 
 /* Версия серверной части. Сайт сверяет её и просит обновить Code.gs,
    если развёрнут старый (иначе, например, перенос статей молча не работает). */
-var SERVER_VER = 7;
+var SERVER_VER = 8;
 
 function bootstrap(withLog) {
   var contracts = readAll('contracts');
@@ -820,8 +820,24 @@ function saveRequest(p) {
   // подписывали другой документ.
   if (existing && existing.submittedAt && p.force) removeWhere('approvals', 'requestId', r.id);
 
+  /* № т/р заявки — порядковый, как у контрактов. Старым заявкам без номера
+     раздаём его по порядку создания (так же считает сайт), новой — следующий. */
+  var allReq = readAll('requests');
+  var order = allReq.slice().sort(function (a, b) {
+    return String(a.createdAt).localeCompare(String(b.createdAt)) || String(a.id).localeCompare(String(b.id));
+  });
+  order.forEach(function (q, i) {
+    if (!Number(q.seq)) { q.seq = i + 1; upsert('requests', q); }
+  });
+  var seq = existing ? (Number(existing.seq) || 0) : 0;
+  if (!seq) {
+    seq = 0;
+    allReq.forEach(function (q) { seq = Math.max(seq, Number(q.seq) || 0); });
+    seq = Math.max(seq, allReq.length) + 1;
+  }
+
   upsert('requests', {
-    id: r.id, number: r.number, date: r.date || '', company: r.company || '',
+    id: r.id, number: r.number, date: r.date || '', company: r.company || '', seq: seq,
     contractId: r.contractId || '', currency: r.currency || '', rate: Number(r.rate) || 0,
     purpose: r.purpose || '', purposeShort: r.purposeShort || '',
     submittedAt: existing ? existing.submittedAt : '', paidAt: existing ? existing.paidAt : '',

@@ -326,7 +326,7 @@ function localSave(){
 }
 
 /* Какая версия Code.gs нужна этому сайту. 3 — перенос и цепочки кодов статей. */
-var NEED_SERVER=7;   // 7 — дополнительные блоки «Иловагӣ»
+var NEED_SERVER=8;   // 7 — блоки «Иловагӣ», 8 — № т/р заявок
 var NEED_SERVER_OLD=6;   // 4 — документы контракта, 5 — № т/р договора, 6 — выбор дархостов в контракте
 function serverOld(){ return !!API&&!OFFLINE&&S.loaded&&(Number(S.serverVer)||0)<NEED_SERVER; }
 var OLD_SERVER_MSG="Сервер кӯҳна аст · на сервере старый Code.gs: откройте Apps Script, вставьте новый Code.gs и "+
@@ -658,7 +658,7 @@ function conInScope(c){
 }
 
 function renderRequests(){
-  var list=S.requests.slice().sort(byDateDesc);
+  var list=S.requests.slice().sort(byReqSeq);   // по № т/р, как контракты
   var shown=list.filter(function(r){
     if(S.filter!=="all"&&derivedStatus(r)!==S.filter)return false;
     if(S.comp!=="all"&&!sameCompany(r.company,S.comp))return false;
@@ -712,7 +712,8 @@ function reqRow(r,sel){
   var c=null;
   for(var i=0;i<S.contracts.length;i++) if(S.contracts[i].id===r.contractId)c=S.contracts[i];
   return '<li><button class="row" data-req="'+esc(r.id)+'" aria-current="'+(sel&&sel.id===r.id)+'">'+
-    '<span class="l1"><b>№ '+esc(r.number||"—")+'</b><span class="badge '+STATUS[st].cls+'">'+STATUS[st].short+"</span>"+
+    '<span class="l1"><span class="seq" title="№ т/р — порядковый номер заявки">'+reqSeqOf(r)+"</span>"+
+      "<b>№ "+esc(r.number||"—")+'</b><span class="badge '+STATUS[st].cls+'">'+STATUS[st].short+"</span>"+
     "<time>"+dRu(r.date)+"</time></span>"+
     '<span class="l2">'+esc(r.purpose||(c&&c.product)||"—")+"</span>"+
     '<span class="l3"><span class="dots">'+dots+'</span><span class="sum">'+money(reqTotalCur(r),r.currency)+"</span></span>"+
@@ -728,7 +729,7 @@ function reqDoc(r){
   var canPay=st==="approved"&&c&&S.me&&S.me!=="observer";
 
   return '<div class="panel doc">'+
-    '<div class="dhead"><div class="t"><h2>Дархости № '+esc(r.number||"—")+"</h2>"+
+    '<div class="dhead"><div class="t"><h2><span class="seq big">'+reqSeqOf(r)+"</span> Дархости № "+esc(r.number||"—")+"</h2>"+
     '<div class="sub">'+esc(r.company||"—")+" · "+dTj(r.date)+"</div></div>"+
     '<span class="badge '+STATUS[st].cls+'">'+STATUS[st].ru+"</span></div>"+
 
@@ -2639,7 +2640,7 @@ function editRequest(r,preset){
     number:"",date:new Date().toISOString().slice(0,10),
     company:(S.comp&&S.comp!=="all")?S.comp:'ҶДММ «Мармарӣ»',
     code:"", tranche:"",
-    contractId:S.contracts[0]?S.contracts[0].id:"",purpose:"",purposeShort:"",
+    contractId:"",purpose:"",purposeShort:"",
     currency:"EUR",rate:10.81,items:[{name:"",unit:"евро",qty:1,price:0}],approvals:{}
   };
   if(isNew&&preset)for(var pk in preset)d[pk]=preset[pk];
@@ -2652,15 +2653,12 @@ function editRequest(r,preset){
       '<div><label class="f">Рақам · номер</label><input id="fNum" value="'+esc(d.number)+'" placeholder="01/01"></div>'+
       '<div><label class="f">Сана</label><input id="fDate" type="date" value="'+esc(d.date)+'"></div>'+
       '<div><label class="f">Ташкилот</label><select id="fComp">'+companyOptions(d.company)+"</select></div></div>"+
-      '<div><label class="f">Сех · цех (подразделение)</label><select id="fCeh">'+cehOptions(d.ceh)+"</select></div>"+
-      '<div><label class="f">Шартнома</label><select id="fCon"><option value="">— бе шартнома —</option>'+opts+"</select></div>"+
-      '<div><label class="f">Транш</label><select id="fTr"></select>'+
-      '<p class="hint" id="trHint"></p></div>'+
-      '<div><label class="f">Рамзи буҷет · статья бюджета</label><select id="fCode">'+
-      '<option value="">— бе рамз —</option>'+BUDGET_CODES.map(function(c){
-        return '<option value="'+c.code+'"'+(String(d.code||"")===c.code?" selected":"")+">"+
-          c.code+" — "+esc(c.name)+"</option>";
-      }).join("")+'</select><p class="hint codehint" id="codeHint"></p></div>'+
+      /* Цех, контракт, транш и статью при заполнении заявки не знают — полей нет.
+         Контракт выбирают в форме контракта («Заявка ва тақсим»), статья и цех
+         берутся из контракта. Уже стоящие значения сохраняются как были. */
+      '<p class="hint">№ т/р: <b>'+(isNew?"присвоится при сохранении":reqSeqOf(d))+"</b>"+
+      (findCon(d.contractId)?" · шартнома № "+esc(findCon(d.contractId).no):"")+"</p>"+
+
       '<div class="fgrid"><div><label class="f">Асъор</label>'+curSelect("fCur",d.currency)+'</div>'+
       '<div><label class="f">Курс, сомонӣ</label><input id="fRate" class="num" value="'+esc(d.rate)+'"></div></div>'+
       '<div><label class="f">Асос · обоснование</label><textarea id="fPurp">'+esc(d.purpose)+"</textarea></div>"+
@@ -2671,60 +2669,6 @@ function editRequest(r,preset){
     okText:"Нигоҳ доштан",
     onOpen:function(root){
       wireCur(root,"fCur","fRate");
-      /* Статья бюджета обычно известна по контракту — подставляем её сами,
-         чтобы заявителю не пришлось угадывать код. */
-      var selCon=root.querySelector("#fCon"),
-          selCode=root.querySelector("#fCode"),
-          hint=root.querySelector("#codeHint");
-      function conCode(){
-        var c=findCon(selCon.value);
-        return c&&c.code?String(c.code):"";
-      }
-      function showHint(auto){
-        var cc=conCode();
-        if(selCode.value){
-          hint.textContent=(auto?"Аз шартнома гирифта шуд · подставлено из контракта: ":"Статья: ")+
-            selCode.value+" — "+codeName(selCode.value);
-          hint.className="hint codehint";
-        }else if(cc){
-          hint.textContent="У контракта указана статья "+cc+" — "+codeName(cc)+", можно оставить её.";
-          hint.className="hint codehint";
-        }else{
-          hint.textContent="Без статьи заявка не попадёт в буҷет. Если не знаете код — "+
-            "оставьте пусто, финансовый отдел проставит его на вкладке «Буҷет».";
-          hint.className="hint codehint warn";
-        }
-      }
-      var selTr=root.querySelector("#fTr"),trHint=root.querySelector("#trHint");
-      function fillTr(keep){
-        var c=findCon(selCon.value),tr=tranches(c);
-        var cur=keep?String(d.tranche||""):"";
-        selTr.innerHTML='<option value="">— бе транш —</option>'+tr.map(function(x){
-          var taken=trancheRequests(c,x.n).filter(function(r){return r.id!==d.id;});
-          return '<option value="'+x.n+'"'+(String(x.n)===cur?" selected":"")+">"+
-            "Транш "+x.n+(x.cond?" — "+esc(x.cond):"")+
-            (x.amount?" · "+nf(x.amount,2)+" "+esc(c.currency||""):"")+
-            (taken.length?" (дархости № "+esc(taken[0].number)+")":"")+"</option>";
-        }).join("");
-        trHint.textContent=tr.length
-          ? "Шартнома "+tr.length+" транш дорад · у контракта "+tr.length+
-            " транша: по каждому своя заявка."
-          : "У контракта нет графика траншей — поле можно оставить пустым.";
-      }
-      fillTr(true);
-      var selCeh=root.querySelector("#fCeh");
-      selCon.addEventListener("change",function(){
-        var c=findCon(selCon.value);
-        if(c&&c.ceh&&!selCeh.value)selCeh.innerHTML=cehOptions(c.ceh);   // цех подтягивается из контракта
-      });
-      selCon.addEventListener("change",function(){ fillTr(false);
-        var cc=conCode();
-        if(cc&&!selCode.value){selCode.value=cc;showHint(true);return;}
-        showHint(false);
-      });
-      selCode.addEventListener("change",function(){showHint(false);});
-      if(!selCode.value&&conCode())selCode.value=conCode();
-      showHint(!!conCode()&&!!selCode.value);
 
       var box=root.querySelector("#itemsBox");
       function draw(){
@@ -2755,10 +2699,7 @@ function editRequest(r,preset){
       d.number=root.querySelector("#fNum").value.trim();
       d.date=root.querySelector("#fDate").value;
       d.company=root.querySelector("#fComp").value;
-      d.contractId=root.querySelector("#fCon").value;
-      d.code=root.querySelector("#fCode").value;
-      d.tranche=root.querySelector("#fTr").value;
-      d.ceh=root.querySelector("#fCeh").value;
+      // contractId, code, tranche, ceh не трогаем: их в форме нет
       d.currency=root.querySelector("#fCur").value.trim();
       d.rate=Number(root.querySelector("#fRate").value)||0;
       d.purpose=root.querySelector("#fPurp").value.trim();
@@ -2807,6 +2748,18 @@ function seqOf(c){
   var m=/^c-(\d{1,4})$/.exec(String(c.id||""));    // старые записи: номер строки реестра в id
   return m?Number(m[1]):0;
 }
+/* № т/р заявки: с сервера, а у старых заявок без него — по порядку создания
+   (сервер раздаёт им номера тем же правилом при следующем сохранении) */
+function reqSeqOf(r){
+  if(!r)return 0;
+  if(Number(r.seq))return Number(r.seq);
+  var order=S.requests.slice().sort(function(a,b){
+    return String(a.createdAt||"").localeCompare(String(b.createdAt||""))||String(a.id).localeCompare(String(b.id));
+  });
+  for(var i=0;i<order.length;i++)if(order[i].id===r.id)return i+1;
+  return 0;
+}
+function byReqSeq(a,b){ return reqSeqOf(a)-reqSeqOf(b); }
 function conIdFor(n){ return "c-"+(n<10?"0"+n:String(n)); }
 function conBySeq(n){
   for(var i=0;i<S.contracts.length;i++)if(seqOf(S.contracts[i])===n)return S.contracts[i];
